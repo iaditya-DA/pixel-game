@@ -1,17 +1,18 @@
 class ControlsManager {
   constructor() {
-    this.storageKey = 'ringRumble_controls_v1';
+    this.storageKey = 'ringRumble_controls_v2';
+    this.legacyKey = 'ringRumble_controls_v1';
     this.defaults = {
       keys: {
         p1: { left: 'KeyA', right: 'KeyD', punch: 'KeyZ', kick: 'KeyS', block: 'KeyX' },
         p2: { left: 'ArrowLeft', right: 'ArrowRight', punch: 'KeyK', kick: 'KeyL', block: 'KeyJ' }
       },
-      // Normalized coordinates (0..1 of 1280x720) and radius in 1280x720 space
+      // Normalized coordinates (0..1 of viewport) and CSS-pixel radius
       touch: {
-        joystick: { x: 140 / 1280, y: 575 / 720, radius: 72 },
-        punch:    { x: 1025 / 1280, y: 595 / 720, radius: 44 },
-        kick:     { x: 1150 / 1280, y: 510 / 720, radius: 44 },
-        block:    { x: 1150 / 1280, y: 630 / 720, radius: 44 }
+        joystick: { x: 0.11, y: 0.78, radius: 55 },
+        punch:    { x: 0.84, y: 0.80, radius: 34 },
+        kick:     { x: 0.91, y: 0.63, radius: 34 },
+        block:    { x: 0.93, y: 0.84, radius: 34 }
       }
     };
     this.settings = this.load();
@@ -20,7 +21,22 @@ class ControlsManager {
   load() {
     try {
       const raw = localStorage.getItem(this.storageKey);
-      if (!raw) return this._cloneDefaults();
+      if (!raw) {
+        // Migrate laptop keys from v1 if present, but reset old touch layout once
+        const legacyRaw = localStorage.getItem(this.legacyKey);
+        const fresh = this._cloneDefaults();
+        if (legacyRaw) {
+          const legacy = JSON.parse(legacyRaw);
+          if (legacy && legacy.keys) {
+            fresh.keys = {
+              p1: { ...this.defaults.keys.p1, ...legacy.keys.p1 },
+              p2: { ...this.defaults.keys.p2, ...legacy.keys.p2 }
+            };
+          }
+        }
+        localStorage.setItem(this.storageKey, JSON.stringify(fresh));
+        return fresh;
+      }
       const parsed = JSON.parse(raw);
       return {
         keys: {
@@ -28,15 +44,25 @@ class ControlsManager {
           p2: { ...this.defaults.keys.p2, ...(parsed.keys && parsed.keys.p2) }
         },
         touch: {
-          joystick: { ...this.defaults.touch.joystick, ...(parsed.touch && parsed.touch.joystick) },
-          punch:    { ...this.defaults.touch.punch, ...(parsed.touch && parsed.touch.punch) },
-          kick:     { ...this.defaults.touch.kick, ...(parsed.touch && parsed.touch.kick) },
-          block:    { ...this.defaults.touch.block, ...(parsed.touch && parsed.touch.block) }
+          joystick: this._clampTouch(parsed.touch && parsed.touch.joystick, this.defaults.touch.joystick),
+          punch:    this._clampTouch(parsed.touch && parsed.touch.punch, this.defaults.touch.punch),
+          kick:     this._clampTouch(parsed.touch && parsed.touch.kick, this.defaults.touch.kick),
+          block:    this._clampTouch(parsed.touch && parsed.touch.block, this.defaults.touch.block)
         }
       };
     } catch (e) {
       return this._cloneDefaults();
     }
+  }
+
+  _clampTouch(val, fallback) {
+    const src = val || fallback;
+    const r = Math.max(26, Math.min(72, Number(src.radius) || fallback.radius));
+    return {
+      x: Math.max(0.06, Math.min(0.94, Number(src.x) || fallback.x)),
+      y: Math.max(0.15, Math.min(0.90, Number(src.y) || fallback.y)),
+      radius: r
+    };
   }
 
   save() {
@@ -87,7 +113,6 @@ class ControlsManager {
     return code;
   }
 
-  // Convert KeyboardEvent.code to Phaser KeyCode
   toPhaserKeyCode(code) {
     const KC = Phaser.Input.Keyboard.KeyCodes;
     if (code.startsWith('Key')) {
@@ -122,11 +147,11 @@ class ControlsManager {
     return special[code] !== undefined ? special[code] : KC.A;
   }
 
-  setTouchControl(name, xNorm, yNorm, radius) {
-    const r = Math.max(28, Math.min(110, radius));
-    const minX = (r + 12) / 1280;
+  setTouchControl(name, xNorm, yNorm, radius, stageW = 850, stageH = 390) {
+    const r = Math.max(26, Math.min(72, radius));
+    const minX = (r + 10) / Math.max(320, stageW);
     const maxX = 1 - minX;
-    const minY = (r + 12) / 720;
+    const minY = (r + 10) / Math.max(200, stageH);
     const maxY = 1 - minY;
     this.settings.touch[name] = {
       x: Math.max(minX, Math.min(maxX, xNorm)),

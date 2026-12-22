@@ -1,10 +1,10 @@
 (() => {
   const GAME_WIDTH = 1280;
   const GAME_HEIGHT = 720;
-  const FLOOR_Y = 618;
+  const FLOOR_Y = 635;
   const LEFT_WALL = 225;
   const RIGHT_WALL = 1055;
-  const MIN_SEPARATION = 115;
+  const MIN_SEPARATION = 125;
   const ROUND_SECONDS = 60;
   const NAME_STORAGE_KEY = 'ringRumble_playerName';
 
@@ -14,21 +14,31 @@
   const prefersReducedMotion = () =>
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  // Exact foot-aligned originY values measured from the PNG alpha bounding boxes
+  function getSafeInsetsPx() {
+    const cs = getComputedStyle(document.documentElement);
+    return {
+      top: parseFloat(cs.getPropertyValue('--sat')) || 0,
+      right: parseFloat(cs.getPropertyValue('--sar')) || 0,
+      bottom: parseFloat(cs.getPropertyValue('--sab')) || 0,
+      left: parseFloat(cs.getPropertyValue('--sal')) || 0
+    };
+  }
+
+  // Characters ~60% of 720p screen height (432px), feet aligned at FLOOR_Y
   const POSE_META = {
-    boy_idle:  { w: 1097, h: 1434, maxY: 1419, scale: 360 / 1412 },
-    boy_punch: { w: 1097, h: 1434, maxY: 1399, scale: 360 / 1412 },
-    boy_kick:  { w: 1097, h: 1434, maxY: 1412, scale: 360 / 1412 },
-    boy_block: { w: 1097, h: 1434, maxY: 1413, scale: 360 / 1412 },
-    boy_win:   { w: 1097, h: 1434, maxY: 1415, scale: 360 / 1412 },
-    girl_idle:  { w: 1024, h: 1536, maxY: 1531, scale: 360 / 1530 },
-    girl_punch: { w: 1024, h: 1536, maxY: 1482, scale: 360 / 1530 },
-    girl_kick:  { w: 1024, h: 1536, maxY: 1491, scale: 360 / 1530 },
-    girl_win:   { w: 1024, h: 1536, maxY: 1517, scale: 360 / 1530 }
+    boy_idle:  { w: 1097, h: 1434, maxY: 1419, scale: 432 / 1412 },
+    boy_punch: { w: 1097, h: 1434, maxY: 1399, scale: 432 / 1412 },
+    boy_kick:  { w: 1097, h: 1434, maxY: 1412, scale: 432 / 1412 },
+    boy_block: { w: 1097, h: 1434, maxY: 1413, scale: 432 / 1412 },
+    boy_win:   { w: 1097, h: 1434, maxY: 1415, scale: 432 / 1412 },
+    girl_idle:  { w: 1024, h: 1536, maxY: 1531, scale: 432 / 1530 },
+    girl_punch: { w: 1024, h: 1536, maxY: 1482, scale: 432 / 1530 },
+    girl_kick:  { w: 1024, h: 1536, maxY: 1491, scale: 432 / 1530 },
+    girl_win:   { w: 1024, h: 1536, maxY: 1517, scale: 432 / 1530 }
   };
 
   let selectedMode = '1p';
-  let onlineRole = null; // 'host' | 'guest'
+  let onlineRole = null;
   let latestRoomData = null;
   let onlineHostName = 'Host';
   let onlineGuestName = 'Friend';
@@ -37,6 +47,7 @@
   let firstGestureHandled = false;
 
   // DOM Elements
+  const gameContainer = document.getElementById('game-container');
   const startOverlay = document.getElementById('start-overlay');
   const soundModal = document.getElementById('sound-modal');
   const controlsModal = document.getElementById('controls-modal');
@@ -68,7 +79,6 @@
   const soundRows = document.getElementById('sound-rows');
   const soundStatus = document.getElementById('sound-status');
 
-  // Controls modal elements
   const btnCloseControls = document.getElementById('btn-close-controls');
   const tabLaptop = document.getElementById('tab-laptop');
   const tabPhone = document.getElementById('tab-phone');
@@ -85,19 +95,18 @@
   const btnEditorReset = document.getElementById('btn-editor-reset');
   const btnEditorDone = document.getElementById('btn-editor-done');
 
-  // Restore saved player name
   try {
     const savedName = localStorage.getItem(NAME_STORAGE_KEY);
     if (savedName) inputPlayerName.value = savedName;
   } catch (e) {
-    // Ignore storage read errors
+    // Ignore storage errors
   }
 
   function savePlayerName(name) {
     try {
       localStorage.setItem(NAME_STORAGE_KEY, name);
     } catch (e) {
-      // Ignore storage write errors
+      // Ignore storage errors
     }
   }
 
@@ -149,7 +158,6 @@
   btnMode2p.addEventListener('click', () => setMode('2p'));
   btnModeOnline.addEventListener('click', () => setMode('online'));
 
-  // Fullscreen & Landscape Lock
   async function requestFullscreenAndLandscape() {
     const el = document.documentElement;
     try {
@@ -158,14 +166,14 @@
         else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
       }
     } catch (e) {
-      // Fullscreen may be unsupported
+      // Unsupported
     }
     try {
       if (screen.orientation && screen.orientation.lock) {
         await screen.orientation.lock('landscape');
       }
     } catch (e) {
-      // Orientation lock unsupported
+      // Unsupported
     }
   }
 
@@ -178,7 +186,7 @@
         await requestFullscreenAndLandscape();
       }
     } catch (e) {
-      // Ignore unsupported fullscreen toggle
+      // Unsupported
     }
   }
 
@@ -195,12 +203,14 @@
   }
   window.addEventListener('pointerdown', onFirstUserGesture, { passive: true });
 
-  // Orientation handling: Landscape only
   function checkOrientation() {
     const isPortrait = window.innerHeight > window.innerWidth;
     rotateOverlay.classList.toggle('hidden', !isPortrait);
 
     if (phaserGame) {
+      const w = gameContainer.clientWidth || window.innerWidth;
+      const h = gameContainer.clientHeight || window.innerHeight;
+      phaserGame.scale.resize(w, h);
       const scene = phaserGame.scene.getScene('FightScene');
       if (scene) {
         if (isPortrait && scene.scene.isActive()) {
@@ -216,7 +226,6 @@
   window.addEventListener('orientationchange', () => setTimeout(checkOrientation, 120));
   checkOrientation();
 
-  // Online Room Handlers
   async function leaveOnlineLobby() {
     onlineRole = null;
     latestRoomData = null;
@@ -233,7 +242,6 @@
     onlineHostName = data.hostName || 'Host';
     onlineGuestName = data.guestName || 'Friend';
     lobbyPlayersEl.classList.remove('hidden');
-    // Render as plain text, never HTML
     lobbyHostNameEl.textContent = `Host: ${onlineHostName}`;
     lobbyGuestNameEl.textContent = data.guestName ? `Friend: ${data.guestName}` : 'Friend: Waiting...';
   }
@@ -443,7 +451,7 @@
     renderKeybinds();
   });
 
-  // Phone Layout Editor
+  // Phone Layout Editor (uses CSS pixels directly so it matches in-game sizes)
   let selectedEditorKey = 'joystick';
   const editorLabels = { joystick: 'Joystick', punch: 'Punch', kick: 'Kick', block: 'Block' };
 
@@ -458,10 +466,8 @@
       el.className = `editor-control ${selectedEditorKey === key ? 'selected' : ''}`;
       el.textContent = editorLabels[key];
 
-      const scaleFactor = Math.min(stageRect.width / 1280, stageRect.height / 720) || 1;
-      const pxRadius = cfg.radius * scaleFactor;
-      el.style.width = `${pxRadius * 2}px`;
-      el.style.height = `${pxRadius * 2}px`;
+      el.style.width = `${cfg.radius * 2}px`;
+      el.style.height = `${cfg.radius * 2}px`;
       el.style.left = `${cfg.x * stageRect.width}px`;
       el.style.top = `${cfg.y * stageRect.height}px`;
 
@@ -483,7 +489,7 @@
         const xNorm = (e.clientX - rect.left) / rect.width;
         const yNorm = (e.clientY - rect.top) / rect.height;
         const curRadius = window.controlsManager.settings.touch[key].radius;
-        window.controlsManager.setTouchControl(key, xNorm, yNorm, curRadius);
+        window.controlsManager.setTouchControl(key, xNorm, yNorm, curRadius, rect.width, rect.height);
         const updated = window.controlsManager.settings.touch[key];
         el.style.left = `${updated.x * rect.width}px`;
         el.style.top = `${updated.y * rect.height}px`;
@@ -501,8 +507,9 @@
   }
 
   controlSizeSlider.addEventListener('input', () => {
+    const rect = editorStage.getBoundingClientRect();
     const cfg = window.controlsManager.settings.touch[selectedEditorKey];
-    window.controlsManager.setTouchControl(selectedEditorKey, cfg.x, cfg.y, Number(controlSizeSlider.value));
+    window.controlsManager.setTouchControl(selectedEditorKey, cfg.x, cfg.y, Number(controlSizeSlider.value), rect.width, rect.height);
     renderLayoutEditor();
   });
 
@@ -659,10 +666,13 @@
       this.currentWinBanner = '';
       this.currentWinReason = '';
       this.rematchAcceptedLocal = false;
+      this.hpBarMaxWidth = 420;
+      this.mobileControlsGroup = [];
 
       window.soundManager.stopAllVoices();
       window.soundManager.preloadAssets();
 
+      this.configureCamera();
       this.drawBoxingRing();
       this.createHUD();
       this.createFighters();
@@ -671,6 +681,9 @@
         this.createMobileControls();
       }
       this.createWinOverlay();
+      this.layoutHUDAndControls();
+
+      this.scale.on('resize', this.handleResize, this);
 
       if (this.mode === 'online' && this.onlineRole === 'guest') {
         this.createGuestCountdownText();
@@ -680,6 +693,7 @@
       }
 
       this.events.once('shutdown', () => {
+        this.scale.off('resize', this.handleResize, this);
         if (activeSceneRef === this) activeSceneRef = null;
         this.time.timeScale = 1;
         this.tweens.timeScale = 1;
@@ -688,6 +702,41 @@
 
       if (window.innerHeight > window.innerWidth) {
         this.scene.pause();
+      }
+    }
+
+    configureCamera() {
+      const cam = this.cameras.main;
+      const h = Math.max(200, this.scale.height);
+      const zoom = h / GAME_HEIGHT;
+      cam.setZoom(zoom);
+      cam.centerOn(GAME_WIDTH / 2, GAME_HEIGHT / 2);
+    }
+
+    getVisibleBounds() {
+      const cam = this.cameras.main;
+      const zoom = cam.zoom || 1;
+      const halfW = (this.scale.width / zoom) / 2;
+      const halfH = (this.scale.height / zoom) / 2;
+      const insets = getSafeInsetsPx();
+      return {
+        left: GAME_WIDTH / 2 - halfW,
+        right: GAME_WIDTH / 2 + halfW,
+        top: GAME_HEIGHT / 2 - halfH,
+        bottom: GAME_HEIGHT / 2 + halfH,
+        safeLeft: insets.left / zoom,
+        safeRight: insets.right / zoom,
+        safeTop: insets.top / zoom,
+        safeBottom: insets.bottom / zoom,
+        zoom
+      };
+    }
+
+    handleResize() {
+      this.configureCamera();
+      this.layoutHUDAndControls();
+      if (this.isTouch) {
+        this.rebuildMobileControls();
       }
     }
 
@@ -759,113 +808,148 @@
       showStep();
     }
 
+    // Full-bleed arena + ui.html boxing ring (covers ultra-wide screens with no dark side bars)
     drawBoxingRing() {
       const g = this.add.graphics().setDepth(0);
 
+      // Extended night purple arena backdrop (covers any aspect ratio)
       g.fillGradientStyle(0x4a3a8c, 0x4a3a8c, 0x1b1240, 0x1b1240, 1);
-      g.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+      g.fillRect(-500, -100, GAME_WIDTH + 1000, GAME_HEIGHT + 200);
 
+      // Extended blue canvas mat trapezoid
       g.fillStyle(0x3f74d8, 1);
       g.beginPath();
-      g.moveTo(208, 416);
-      g.lineTo(1072, 416);
-      g.lineTo(1264, 672);
-      g.lineTo(16, 672);
+      g.moveTo(140, 415);
+      g.lineTo(1140, 415);
+      g.lineTo(1480, 680);
+      g.lineTo(-200, 680);
       g.closePath();
       g.fillPath();
 
+      // Extended red ring apron
       g.fillStyle(0xe8323f, 1);
-      g.fillRect(16, 672, 1248, 48);
+      g.fillRect(-500, 680, GAME_WIDTH + 1000, 160);
 
+      // Back ropes + angled side ropes (3 colors: red, cream, blue)
       const ropes = [
-        { color: 0xe8323f, backY: 240, frontY: 448 },
-        { color: 0xfff6dc, backY: 296, frontY: 528 },
-        { color: 0x2367e8, backY: 352, frontY: 608 }
+        { color: 0xe8323f, backY: 235, frontY: 455 },
+        { color: 0xfff6dc, backY: 292, frontY: 535 },
+        { color: 0x2367e8, backY: 349, frontY: 615 }
       ];
 
       ropes.forEach((r) => {
         g.lineStyle(10, r.color, 1);
         g.beginPath();
-        g.moveTo(208, r.backY);
-        g.lineTo(1072, r.backY);
-        g.moveTo(208, r.backY);
-        g.lineTo(32, r.frontY);
-        g.moveTo(1072, r.backY);
-        g.lineTo(1248, r.frontY);
+        g.moveTo(140, r.backY);
+        g.lineTo(1140, r.backY);
+        g.moveTo(140, r.backY);
+        g.lineTo(-10, r.frontY);
+        g.moveTo(1140, r.backY);
+        g.lineTo(1290, r.frontY);
         g.strokePath();
       });
 
+      // Back corner posts (gold)
       g.lineStyle(24, 0xffc51e, 1);
       g.beginPath();
-      g.moveTo(208, 208);
-      g.lineTo(208, 416);
-      g.moveTo(1072, 208);
-      g.lineTo(1072, 416);
+      g.moveTo(140, 200);
+      g.lineTo(140, 415);
+      g.moveTo(1140, 200);
+      g.lineTo(1140, 415);
       g.strokePath();
 
+      // Front corner posts & low transparent front ropes (never cross characters' faces/bodies)
       const fg = this.add.graphics().setDepth(5);
       fg.lineStyle(24, 0xffc51e, 1);
       fg.beginPath();
-      fg.moveTo(32, 416);
-      fg.lineTo(32, 672);
-      fg.moveTo(1248, 416);
-      fg.lineTo(1248, 672);
+      fg.moveTo(-10, 420);
+      fg.lineTo(-10, 680);
+      fg.moveTo(1290, 420);
+      fg.lineTo(1290, 680);
       fg.strokePath();
 
       const frontRopes = [
-        { color: 0xe8323f, y: 496 },
-        { color: 0xfff6dc, y: 552 },
-        { color: 0x2367e8, y: 608 }
+        { color: 0xe8323f, y: 590 },
+        { color: 0xfff6dc, y: 614 },
+        { color: 0x2367e8, y: 638 }
       ];
       frontRopes.forEach((r) => {
-        fg.lineStyle(7, r.color, 0.55);
+        fg.lineStyle(6, r.color, 0.24);
         fg.beginPath();
-        fg.moveTo(32, r.y);
-        fg.lineTo(1248, r.y);
+        fg.moveTo(-10, r.y);
+        fg.lineTo(1290, r.y);
         fg.strokePath();
       });
     }
 
     createHUD() {
-      this.p1NameLabel = this.add.text(56, 18, this.p1Name, {
+      this.p1NameLabel = this.add.text(0, 0, this.p1Name, {
         fontFamily: 'Baloo 2, sans-serif',
-        fontSize: '22px',
+        fontSize: '28px',
         fontStyle: 'bold',
         color: '#fff6dc',
         stroke: '#1b1240',
-        strokeThickness: 5
+        strokeThickness: 6
       }).setDepth(10);
-      this.add.rectangle(56, 50, 460, 28, 0x1b1240).setOrigin(0, 0).setStrokeStyle(4, 0x1b1240).setDepth(10);
-      this.p1TrailBar = this.add.rectangle(60, 54, 452, 20, 0xe8323f).setOrigin(0, 0).setDepth(10);
-      this.p1HpBar = this.add.rectangle(60, 54, 452, 20, 0xffc51e).setOrigin(0, 0).setDepth(10);
+      this.p1BarBg = this.add.rectangle(0, 0, 420, 32, 0x1b1240).setOrigin(0, 0).setStrokeStyle(4, 0x1b1240).setDepth(10);
+      this.p1TrailBar = this.add.rectangle(0, 0, 412, 24, 0xe8323f).setOrigin(0, 0).setDepth(10);
+      this.p1HpBar = this.add.rectangle(0, 0, 412, 24, 0xffc51e).setOrigin(0, 0).setDepth(10);
 
-      this.p2NameLabel = this.add.text(GAME_WIDTH - 56, 18, this.p2Name, {
+      this.p2NameLabel = this.add.text(0, 0, this.p2Name, {
         fontFamily: 'Baloo 2, sans-serif',
-        fontSize: '22px',
+        fontSize: '28px',
         fontStyle: 'bold',
         color: '#fff6dc',
         stroke: '#1b1240',
-        strokeThickness: 5
+        strokeThickness: 6
       }).setOrigin(1, 0).setDepth(10);
-      this.add.rectangle(GAME_WIDTH - 56, 50, 460, 28, 0x1b1240).setOrigin(1, 0).setStrokeStyle(4, 0x1b1240).setDepth(10);
-      this.p2TrailBar = this.add.rectangle(GAME_WIDTH - 60, 54, 452, 20, 0xe8323f).setOrigin(1, 0).setDepth(10);
-      this.p2HpBar = this.add.rectangle(GAME_WIDTH - 60, 54, 452, 20, 0xffc51e).setOrigin(1, 0).setDepth(10);
+      this.p2BarBg = this.add.rectangle(0, 0, 420, 32, 0x1b1240).setOrigin(1, 0).setStrokeStyle(4, 0x1b1240).setDepth(10);
+      this.p2TrailBar = this.add.rectangle(0, 0, 412, 24, 0xe8323f).setOrigin(1, 0).setDepth(10);
+      this.p2HpBar = this.add.rectangle(0, 0, 412, 24, 0xffc51e).setOrigin(1, 0).setDepth(10);
 
-      this.add.circle(GAME_WIDTH / 2, 54, 36, 0x1b1240).setStrokeStyle(4, 0xffc51e).setDepth(10);
+      this.timerCircle = this.add.circle(GAME_WIDTH / 2, 54, 38, 0x1b1240).setStrokeStyle(4, 0xffc51e).setDepth(10);
       this.timerText = this.add.text(GAME_WIDTH / 2, 54, String(ROUND_SECONDS), {
         fontFamily: 'Bungee, Impact, sans-serif',
-        fontSize: '30px',
+        fontSize: '32px',
         color: '#ffc51e',
         stroke: '#000000',
         strokeThickness: 4
       }).setOrigin(0.5).setDepth(11);
     }
 
+    layoutHUDAndControls() {
+      const b = this.getVisibleBounds();
+      const topY = b.top + b.safeTop + 14;
+      const leftX = b.left + b.safeLeft + 24;
+      // Leave 76 CSS px on top-right so #btn-fullscreen never overlaps the CPU/P2 bar
+      const fsMargin = 76 / b.zoom;
+      const rightX = b.right - b.safeRight - fsMargin;
+
+      const timerX = (leftX + rightX) / 2;
+      this.timerCircle.setPosition(timerX, topY + 38);
+      this.timerText.setPosition(timerX, topY + 38);
+
+      const barOuterW = Math.max(220, Math.min(440, (rightX - leftX) / 2 - 68));
+      this.hpBarMaxWidth = barOuterW - 8;
+
+      this.p1NameLabel.setPosition(leftX, topY);
+      this.p1BarBg.setPosition(leftX, topY + 36).setSize(barOuterW, 32);
+      this.p1TrailBar.setPosition(leftX + 4, topY + 40);
+      this.p1HpBar.setPosition(leftX + 4, topY + 40);
+
+      this.p2NameLabel.setPosition(rightX, topY);
+      this.p2BarBg.setPosition(rightX, topY + 36).setSize(barOuterW, 32);
+      this.p2TrailBar.setPosition(rightX - 4, topY + 40);
+      this.p2HpBar.setPosition(rightX - 4, topY + 40);
+
+      this.updateHealthBars();
+    }
+
     createFighters() {
       this.p1 = this.makeFighter({
         id: 'p1',
         prefix: 'boy',
-        x: 380,
+        x: 390,
         flipX: false,
         hasBlockPose: true,
         phaseOffset: 0
@@ -874,7 +958,7 @@
       this.p2 = this.makeFighter({
         id: 'p2',
         prefix: 'girl',
-        x: 900,
+        x: 890,
         flipX: true,
         hasBlockPose: false,
         phaseOffset: 1.7
@@ -889,17 +973,17 @@
       sprite.setFlipX(flipX);
       sprite.setDepth(3);
 
-      const shadowOuter = this.add.ellipse(x, FLOOR_Y + 4, 185, 34, 0x000000, 0.22).setDepth(1);
-      const shadowInner = this.add.ellipse(x, FLOOR_Y + 4, 128, 20, 0x000000, 0.36).setDepth(1);
+      const shadowOuter = this.add.ellipse(x, FLOOR_Y + 4, 210, 36, 0x000000, 0.22).setDepth(1);
+      const shadowInner = this.add.ellipse(x, FLOOR_Y + 4, 145, 22, 0x000000, 0.36).setDepth(1);
 
-      const guardRing = this.add.ellipse(x, FLOOR_Y - 185, 120, 210, 0x38bdf8, 0.18)
+      const guardRing = this.add.ellipse(x, FLOOR_Y - 210, 130, 235, 0x38bdf8, 0.18)
         .setStrokeStyle(3, 0x7dd3fc, 0.7)
         .setDepth(4)
         .setVisible(false);
 
       const stars = [];
       for (let i = 0; i < 3; i++) {
-        const star = this.add.star(x, FLOOR_Y - 380, 5, 6, 13, 0xffc51e)
+        const star = this.add.star(x, FLOOR_Y - 445, 5, 6, 14, 0xffc51e)
           .setStrokeStyle(2, 0x92400e)
           .setDepth(8)
           .setVisible(false);
@@ -977,33 +1061,55 @@
       };
     }
 
-    createMobileControls() {
-      const touchCfg = window.controlsManager.settings.touch;
-      const joyX = touchCfg.joystick.x * GAME_WIDTH;
-      const joyY = touchCfg.joystick.y * GAME_HEIGHT;
-      const joyRadius = touchCfg.joystick.radius;
+    rebuildMobileControls() {
+      this.mobileControlsGroup.forEach((obj) => obj.destroy());
+      this.mobileControlsGroup = [];
+      this.createMobileControls();
+    }
 
-      const joyBase = this.add.circle(joyX, joyY, joyRadius, 0x1b1240, 0.68)
-        .setStrokeStyle(4, 0xfff6dc, 0.9)
+    createMobileControls() {
+      const b = this.getVisibleBounds();
+      const touchCfg = window.controlsManager.settings.touch;
+      const visW = b.right - b.left - b.safeLeft - b.safeRight;
+      const visH = b.bottom - b.top - b.safeTop - b.safeBottom;
+
+      const toWorldPos = (cfg) => {
+        const rWorld = cfg.radius / b.zoom;
+        const rawX = b.left + b.safeLeft + cfg.x * visW;
+        const rawY = b.top + b.safeTop + cfg.y * visH;
+        return {
+          x: Phaser.Math.Clamp(rawX, b.left + b.safeLeft + rWorld + 8 / b.zoom, b.right - b.safeRight - rWorld - 8 / b.zoom),
+          y: Phaser.Math.Clamp(rawY, b.top + b.safeTop + rWorld + 8 / b.zoom, b.bottom - b.safeBottom - rWorld - 8 / b.zoom),
+          r: rWorld
+        };
+      };
+
+      // Semi-transparent ~110px joystick at bottom left
+      const joyPos = toWorldPos(touchCfg.joystick);
+      const joyBase = this.add.circle(joyPos.x, joyPos.y, joyPos.r, 0x1b1240, 0.48)
+        .setStrokeStyle(3 / b.zoom, 0xfff6dc, 0.78)
         .setDepth(20)
         .setInteractive();
-      const joyKnob = this.add.circle(joyX, joyY, joyRadius * 0.44, 0xfff6dc, 0.9)
-        .setStrokeStyle(2, 0x1b1240, 0.9)
+      const joyKnob = this.add.circle(joyPos.x, joyPos.y, joyPos.r * 0.42, 0xfff6dc, 0.72)
+        .setStrokeStyle(2 / b.zoom, 0x1b1240, 0.85)
         .setDepth(21);
+      this.mobileControlsGroup.push(joyBase, joyKnob);
 
       let joyPointerId = null;
 
       const updateJoystick = (pointer) => {
-        const dx = pointer.x - joyX;
-        const dy = pointer.y - joyY;
+        const wp = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+        const dx = wp.x - joyPos.x;
+        const dy = wp.y - joyPos.y;
         const dist = Math.hypot(dx, dy);
-        const clamped = Math.min(dist, joyRadius);
+        const clamped = Math.min(dist, joyPos.r);
         const angle = Math.atan2(dy, dx);
-        joyKnob.x = joyX + Math.cos(angle) * clamped;
-        joyKnob.y = joyY + Math.sin(angle) * clamped;
+        joyKnob.x = joyPos.x + Math.cos(angle) * clamped;
+        joyKnob.y = joyPos.y + Math.sin(angle) * clamped;
 
-        if (dx < -16) this.touchState.move = -1;
-        else if (dx > 16) this.touchState.move = 1;
+        const deadzone = 12 / b.zoom;
+        if (dx < -deadzone) this.touchState.move = -1;
+        else if (dx > deadzone) this.touchState.move = 1;
         else this.touchState.move = 0;
       };
 
@@ -1021,8 +1127,8 @@
       const releaseJoystick = (pointer) => {
         if (pointer.id === joyPointerId) {
           joyPointerId = null;
-          joyKnob.x = joyX;
-          joyKnob.y = joyY;
+          joyKnob.x = joyPos.x;
+          joyKnob.y = joyPos.y;
           this.touchState.move = 0;
         }
       };
@@ -1030,20 +1136,22 @@
       this.input.on('pointerup', releaseJoystick);
       this.input.on('pointercancel', releaseJoystick);
 
+      // Action buttons (~68px CSS diameter, grouped in an arc at bottom right, non-overlapping)
       const makeActionBtn = (cfg, label, color, onDown, onUp) => {
-        const x = cfg.x * GAME_WIDTH;
-        const y = cfg.y * GAME_HEIGHT;
-        const r = cfg.radius;
-        const btn = this.add.circle(x, y, r, color, 0.8)
-          .setStrokeStyle(4, 0xfff6dc, 0.9)
+        const pos = toWorldPos(cfg);
+        const btn = this.add.circle(pos.x, pos.y, pos.r, color, 0.78)
+          .setStrokeStyle(3 / b.zoom, 0xfff6dc, 0.92)
           .setDepth(20)
           .setInteractive();
-        this.add.text(x, y, label, {
+        const txt = this.add.text(pos.x, pos.y, label, {
           fontFamily: 'Baloo 2, sans-serif',
-          fontSize: `${Math.max(12, Math.round(r * 0.34))}px`,
+          fontSize: `${Math.round(16 / b.zoom)}px`,
           fontStyle: 'bold',
-          color: '#fff6dc'
+          color: '#fff6dc',
+          stroke: '#1b1240',
+          strokeThickness: Math.round(3 / b.zoom)
         }).setOrigin(0.5).setDepth(21);
+        this.mobileControlsGroup.push(btn, txt);
 
         let activePtrId = null;
         btn.on('pointerdown', (pointer) => {
@@ -1076,11 +1184,9 @@
     }
 
     createWinOverlay() {
-      // Dim overlay (initially invisible)
-      this.dimOverlay = this.add.rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, 0x0b061d, 0)
+      this.dimOverlay = this.add.rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH + 1000, GAME_HEIGHT + 200, 0x0b061d, 0)
         .setDepth(24);
 
-      // Banner container (drops in with bounce)
       this.bannerGroup = this.add.container(GAME_WIDTH / 2, -160).setDepth(32).setVisible(false);
       const bannerBg = this.add.rectangle(0, 0, 680, 125, 0x1b1240, 0.96)
         .setStrokeStyle(6, 0xffc51e);
@@ -1099,7 +1205,6 @@
       }).setOrigin(0.5);
       this.bannerGroup.add([bannerBg, this.winTitle, this.winReason]);
 
-      // Buttons container (revealed after 2 seconds)
       this.winButtonsGroup = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT - 86).setDepth(34).setVisible(false);
 
       this.restartBtn = this.add.rectangle(-105, 0, 190, 54, 0xffc51e)
@@ -1353,7 +1458,7 @@
           if (showStars) {
             const angle = this.elapsedMs * 0.006 + (idx * Math.PI * 2) / 3;
             star.x = f.baseX + Math.cos(angle) * 44;
-            star.y = FLOOR_Y - 380 + Math.sin(angle) * 12;
+            star.y = FLOOR_Y - 445 + Math.sin(angle) * 12;
             star.rotation += 0.08;
           }
         });
@@ -1470,17 +1575,17 @@
 
       cpu.cpuThinkTimer -= delta;
 
-      if (dist > 185) {
+      if (dist > 195) {
         moveDir = cpu.baseX > target.baseX ? -1 : 1;
-      } else if (dist < 120) {
+      } else if (dist < 130) {
         moveDir = cpu.baseX > target.baseX ? 1 : -1;
       }
 
       if (cpu.cpuThinkTimer <= 0) {
         cpu.cpuThinkTimer = Phaser.Math.Between(420, 780);
-        if (target.state === 'attack' && dist < 210 && Math.random() < 0.45) {
+        if (target.state === 'attack' && dist < 220 && Math.random() < 0.45) {
           block = true;
-        } else if (dist <= 195 && Math.random() < 0.72) {
+        } else if (dist <= 205 && Math.random() < 0.72) {
           if (Math.random() < 0.6) punch = true;
           else kick = true;
         }
@@ -1618,7 +1723,7 @@
         if (showStars) {
           const angle = this.elapsedMs * 0.006 + (idx * Math.PI * 2) / 3;
           star.x = f.baseX + Math.cos(angle) * 44;
-          star.y = FLOOR_Y - 380 + Math.sin(angle) * 12;
+          star.y = FLOOR_Y - 445 + Math.sin(angle) * 12;
           star.rotation += 0.08;
         }
       });
@@ -1692,7 +1797,7 @@
     }
 
     checkHit(attacker, defender, type) {
-      const range = type === 'punch' ? 185 : 215;
+      const range = type === 'punch' ? 195 : 225;
       const dist = Math.abs(attacker.baseX - defender.baseX);
       if (dist > range) return;
 
@@ -1708,7 +1813,7 @@
       defender.knockbackVx = dir * kb;
 
       const hitX = (attacker.baseX + defender.baseX) / 2;
-      const hitY = type === 'punch' ? FLOOR_Y - 240 : FLOOR_Y - 185;
+      const hitY = type === 'punch' ? FLOOR_Y - 260 : FLOOR_Y - 200;
 
       this.cameras.main.shake(blocked ? 80 : 170, blocked ? 0.004 : 0.012);
       this.spawnImpactBurst(hitX, hitY, blocked);
@@ -1813,8 +1918,8 @@
     }
 
     updateHealthBars() {
-      const p1W = (this.p1.hp / this.p1.maxHp) * 452;
-      const p2W = (this.p2.hp / this.p2.maxHp) * 452;
+      const p1W = (this.p1.hp / this.p1.maxHp) * this.hpBarMaxWidth;
+      const p2W = (this.p2.hp / this.p2.maxHp) * this.hpBarMaxWidth;
 
       this.p1HpBar.width = p1W;
       this.p2HpBar.width = p2W;
@@ -1868,14 +1973,12 @@
         this.time.timeScale = 1;
         this.tweens.timeScale = 1;
 
-        // Play lose.mp3 then win.mp3
         window.soundManager.playVoice('lose', () => {
           if (this.sceneActiveToken === token) {
             window.soundManager.playVoice('win');
           }
         });
 
-        // Dim the ring
         if (reduced) {
           this.dimOverlay.setFillStyle(0x0b061d, 0.58);
         } else {
@@ -1886,7 +1989,6 @@
         const winner = winnerId === 'p1' ? this.p1 : (winnerId === 'p2' ? this.p2 : null);
         const loser = winnerId === 'p1' ? this.p2 : (winnerId === 'p2' ? this.p1 : null);
 
-        // Loser fades to the side in idle pose
         if (loser) {
           loser.stars.forEach((s) => s.setVisible(false));
           loser.guardRing.setVisible(false);
@@ -1918,14 +2020,13 @@
           this.applyPose(winner, `${winner.prefix}_win`);
 
           const winMeta = POSE_META[`${winner.prefix}_win`];
-          const bigScale = winMeta.scale * 1.12;
+          const bigScale = winMeta.scale * 1.1;
           winner.sprite.setDepth(28);
           winner.shadowOuter.setDepth(26);
           winner.shadowInner.setDepth(26);
 
-          // Golden glow behind winner
-          const glow = this.add.circle(GAME_WIDTH / 2, FLOOR_Y - 190, 175, 0xffc51e, 0.24).setDepth(26);
-          const glowCore = this.add.circle(GAME_WIDTH / 2, FLOOR_Y - 190, 110, 0xfff6dc, 0.2).setDepth(26);
+          const glow = this.add.circle(GAME_WIDTH / 2, FLOOR_Y - 210, 185, 0xffc51e, 0.24).setDepth(26);
+          const glowCore = this.add.circle(GAME_WIDTH / 2, FLOOR_Y - 210, 115, 0xfff6dc, 0.2).setDepth(26);
           if (!reduced) {
             this.tweens.add({
               targets: [glow, glowCore],
@@ -1937,7 +2038,6 @@
             });
           }
 
-          // Two moving spotlights
           const spotLeft = this.add.triangle(320, 0, 0, 0, -140, GAME_HEIGHT, 140, GAME_HEIGHT, 0xffc51e, 0.12).setDepth(25);
           const spotRight = this.add.triangle(960, 0, 0, 0, -140, GAME_HEIGHT, 140, GAME_HEIGHT, 0xfff6dc, 0.12).setDepth(25);
           if (!reduced) {
@@ -1948,12 +2048,10 @@
             spotRight.x = 700;
           }
 
-          // Confetti
           if (!reduced) {
             this.spawnConfetti();
           }
 
-          // Winner moves to center & grows slightly + 3 happy jumps with landing squash
           if (reduced) {
             winner.sprite.setPosition(GAME_WIDTH / 2, FLOOR_Y).setScale(bigScale);
             winner.shadowOuter.setX(GAME_WIDTH / 2);
@@ -1979,7 +2077,6 @@
           }
         }
 
-        // Big banner drops in with bounce
         this.winTitle.setText(bannerText);
         this.winReason.setText(reasonText);
         this.bannerGroup.setVisible(true);
@@ -1995,7 +2092,6 @@
           });
         }
 
-        // Show Rematch and Menu buttons after 2 seconds
         setTimeout(() => {
           if (this.sceneActiveToken !== token) return;
           this.winButtonsGroup.setVisible(true);
@@ -2005,7 +2101,6 @@
       if (reduced) {
         startCelebration();
       } else {
-        // Short slow-motion on final hit
         this.time.timeScale = 0.35;
         this.tweens.timeScale = 0.35;
         setTimeout(startCelebration, 480);
@@ -2026,7 +2121,6 @@
             duration: 180,
             ease: 'Quad.easeIn',
             onComplete: () => {
-              // Small squash on landing without distorting face
               this.tweens.add({
                 targets: winner.sprite,
                 scaleX: bigScale * 1.03,
@@ -2075,20 +2169,24 @@
     requestFullscreenAndLandscape();
     startOverlay.classList.add('hidden');
 
+    const w = gameContainer.clientWidth || window.innerWidth;
+    const h = gameContainer.clientHeight || window.innerHeight;
+
     if (!phaserGame) {
       phaserGame = new Phaser.Game({
         type: Phaser.AUTO,
         parent: 'game-container',
-        width: GAME_WIDTH,
-        height: GAME_HEIGHT,
+        width: w,
+        height: h,
         backgroundColor: '#1b1240',
         scale: {
-          mode: Phaser.Scale.FIT,
-          autoCenter: Phaser.Scale.CENTER_BOTH
+          mode: Phaser.Scale.RESIZE,
+          autoCenter: Phaser.Scale.NO_CENTER
         },
         scene: [FightScene]
       });
     } else {
+      phaserGame.scale.resize(w, h);
       const scene = phaserGame.scene.getScene('FightScene');
       if (scene) scene.scene.restart();
     }

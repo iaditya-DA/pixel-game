@@ -487,7 +487,8 @@ class OnlineManager {
     try {
       const snap = await get(ref(db, `admins/${uid}`));
       return snap.exists() && snap.val() === true;
-    } catch (e) {
+    } catch (err) {
+      console.error(`[Admin] Failed to read admins/${uid}:`, err);
       return false;
     }
   }

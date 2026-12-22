@@ -2863,7 +2863,7 @@
     friendsModal.classList.add('hidden');
   });
 
-  btnAddFriend.addEventListener('click', async () => {
+  async function handleAddFriendSubmit() {
     if (!window.onlineManager) return;
     const raw = (inputFriendId.value || '').trim().toUpperCase();
     if (raw === 'ADMIN-1') {
@@ -2887,6 +2887,14 @@
       friendsStatus.textContent = 'Friend request sent!';
     } catch (err) {
       friendsStatus.textContent = err.message || 'Failed to send friend request.';
+    }
+  }
+
+  btnAddFriend.addEventListener('click', handleAddFriendSubmit);
+  inputFriendId.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleAddFriendSubmit();
     }
   });
 

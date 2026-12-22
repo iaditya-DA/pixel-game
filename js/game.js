@@ -250,6 +250,7 @@
   }
 
   let disconnectGraceTimer = null;
+  let rematchInProgress = false;
 
   function clearDisconnectGrace() {
     if (disconnectGraceTimer) {
@@ -258,10 +259,16 @@
     }
   }
 
+  function handleConnectionChange(connected) {
+    if (activeSceneRef && activeSceneRef.mode === 'online' && activeSceneRef.reconnectBanner) {
+      activeSceneRef.reconnectBanner.setVisible(!connected);
+    }
+  }
+
   function handleRoomUpdate(data) {
     latestRoomData = data;
 
-    if (!data) {
+    if (!data || !data.status) {
       clearDisconnectGrace();
       if (activeSceneRef && activeSceneRef.mode === 'online' && !activeSceneRef.roundOver) {
         activeSceneRef.handleOpponentDisconnect('HOST CLOSED THE ROOM');
@@ -296,10 +303,48 @@
           clearDisconnectGrace();
         }
       }
-      if (data.hostRematch && data.guestRematch && activeSceneRef && activeSceneRef.roundOver) {
-        window.onlineManager.resetRematchFlags();
-        window.soundManager.stopAllVoices();
-        activeSceneRef.scene.restart();
+
+      // Atomic rematch when both players set rematchReady
+      if (
+        !rematchInProgress &&
+        data.rematchReady &&
+        data.rematchReady.host === true &&
+        data.rematchReady.guest === true &&
+        activeSceneRef &&
+        activeSceneRef.roundOver
+      ) {
+        rematchInProgress = true;
+        const nextMatchId = (window.onlineManager.matchId || 1) + 1;
+        window.onlineManager.atomicRematchReset(nextMatchId, {
+          m: nextMatchId,
+          x1: 390,
+          x2: 890,
+          h1: 100,
+          h2: 100,
+          s1: 'idle',
+          s2: 'idle',
+          p1: 'boy_idle',
+          p2: 'girl_idle',
+          d1: 0,
+          d2: 0,
+          a1: null,
+          a2: null,
+          t: ROUND_SECONDS,
+          lk: true,
+          cd: '3',
+          ro: false,
+          wid: null,
+          wb: '',
+          wr: '',
+          es: 0,
+          ev: null
+        }).then(() => {
+          rematchInProgress = false;
+          if (activeSceneRef) {
+            window.soundManager.stopAllVoices();
+            activeSceneRef.scene.restart();
+          }
+        });
       }
     } else if (onlineRole === 'guest') {
       if (data.hostConnected === false) {
@@ -320,13 +365,22 @@
           onlineStatus.textContent = `Joined ${window.onlineManager.roomCode}! Waiting for host to start...`;
         }
       }
+
       if (data.status === 'playing' && startOverlay && !startOverlay.classList.contains('hidden')) {
         startOrRestartGame();
+      } else if (
+        activeSceneRef &&
+        activeSceneRef.mode === 'online' &&
+        typeof data.matchId === 'number' &&
+        data.matchId > activeSceneRef.matchId
+      ) {
+        window.soundManager.stopAllVoices();
+        activeSceneRef.scene.restart();
       }
     }
 
     if (activeSceneRef && activeSceneRef.mode === 'online') {
-      activeSceneRef.onOnlineRoomData(data);
+      activeSceneRef.onOnlineMeta(data);
     }
   }
 
@@ -341,7 +395,7 @@
     onlineStatus.textContent = 'Creating room...';
     try {
       onlineRole = 'host';
-      const code = await window.onlineManager.createRoom(trimmed, handleRoomUpdate);
+      const code = await window.onlineManager.createRoom(trimmed, handleRoomUpdate, handleConnectionChange);
       roomCodeDisplay.textContent = code;
       roomCodeBox.classList.remove('hidden');
       onlineStatus.textContent = 'Share this code! Waiting for your friend...';
@@ -363,7 +417,7 @@
     onlineStatus.textContent = 'Joining room...';
     try {
       onlineRole = 'guest';
-      const code = await window.onlineManager.joinRoom(trimmed, rawCode, handleRoomUpdate);
+      const code = await window.onlineManager.joinRoom(trimmed, rawCode, handleRoomUpdate, handleConnectionChange);
       roomCodeDisplay.textContent = code;
       roomCodeBox.classList.remove('hidden');
       onlineStatus.textContent = `Joined ${code}! Waiting for host to start...`;
@@ -681,16 +735,18 @@
       this.sceneActiveToken = (this.sceneActiveToken || 0) + 1;
       this.time.timeScale = 1;
       this.tweens.timeScale = 1;
+      this.ownedTimers = new Set();
 
-      this.remoteGuestInput = { move: 0, punchSeq: 0, kickSeq: 0, block: false };
+      this.matchId = (this.mode === 'online' && window.onlineManager) ? window.onlineManager.matchId : 1;
+      this.remoteGuestInput = { m: this.matchId, mv: 0, ps: 0, ks: 0, bl: false };
       this.lastGuestPunchSeq = 0;
       this.lastGuestKickSeq = 0;
       this.guestPunchSeq = 0;
       this.guestKickSeq = 0;
       this.lastSentGuestMove = 0;
       this.lastSentGuestBlock = false;
-      this.guestInputTimer = 0;
-      this.hostSyncTimer = 0;
+      this.lastHostPushMs = 0;
+      this.pendingHostEvent = null;
       this.eventSeq = 0;
       this.lastEvent = null;
       this.lastProcessedEventSeq = 0;
@@ -705,6 +761,9 @@
 
       window.soundManager.stopAllVoices();
       window.soundManager.preloadAssets();
+      if (this.mode === 'online' && window.onlineManager) {
+        window.onlineManager.detachMatchListeners();
+      }
 
       this.configureCamera();
       this.drawBoxingRing();
@@ -719,15 +778,34 @@
 
       this.scale.on('resize', this.handleResize, this);
 
+      if (this.mode === 'online' && window.onlineManager) {
+        window.onlineManager.attachMatchListener((val) => {
+          if (this.onlineRole === 'host') {
+            if (val && val.m === this.matchId) {
+              this.remoteGuestInput = val;
+            }
+          } else if (this.onlineRole === 'guest') {
+            this.onGuestStateUpdate(val);
+          }
+        });
+        console.log(
+          `[Online] Match #${this.matchId} started | Active listeners: ${window.onlineManager.getListenerCount()} | Active timers: ${this.ownedTimers.size}`
+        );
+      }
+
       if (this.mode === 'online' && this.onlineRole === 'guest') {
         this.createGuestCountdownText();
-        if (latestRoomData) this.onOnlineRoomData(latestRoomData);
       } else {
         this.startCountdown();
       }
 
       this.events.once('shutdown', () => {
         this.scale.off('resize', this.handleResize, this);
+        for (const tid of this.ownedTimers) clearTimeout(tid);
+        this.ownedTimers.clear();
+        if (this.mode === 'online' && window.onlineManager) {
+          window.onlineManager.detachMatchListeners();
+        }
         if (activeSceneRef === this) activeSceneRef = null;
         this.time.timeScale = 1;
         this.tweens.timeScale = 1;
@@ -809,7 +887,7 @@
             ease: 'Back.easeOut'
           });
           if (this.mode === 'online' && this.onlineRole === 'host') {
-            this.pushHostState();
+            this.pushHostState(null, true);
           }
           idx += 1;
           this.time.delayedCall(720, showStep);
@@ -822,7 +900,7 @@
           window.soundManager.playVoice('start');
 
           if (this.mode === 'online' && this.onlineRole === 'host') {
-            this.pushHostState();
+            this.pushHostState(null, true);
           }
 
           this.tweens.add({
@@ -949,6 +1027,24 @@
         stroke: '#000000',
         strokeThickness: 4
       }).setOrigin(0.5).setDepth(11);
+
+      this.pingText = this.add.text(GAME_WIDTH / 2, 102, '', {
+        fontFamily: 'Baloo 2, sans-serif',
+        fontSize: '15px',
+        fontStyle: 'bold',
+        color: '#fff6dc',
+        stroke: '#1b1240',
+        strokeThickness: 3
+      }).setOrigin(0.5).setDepth(11).setVisible(this.mode === 'online');
+
+      this.reconnectBanner = this.add.text(GAME_WIDTH / 2, 128, 'Reconnecting...', {
+        fontFamily: 'Baloo 2, sans-serif',
+        fontSize: '18px',
+        fontStyle: 'bold',
+        color: '#ffc51e',
+        backgroundColor: '#1b1240',
+        padding: { x: 12, y: 4 }
+      }).setOrigin(0.5).setDepth(38).setVisible(false);
     }
 
     layoutHUDAndControls() {
@@ -962,6 +1058,8 @@
       const timerX = (leftX + rightX) / 2;
       this.timerCircle.setPosition(timerX, topY + 38);
       this.timerText.setPosition(timerX, topY + 38);
+      if (this.pingText) this.pingText.setPosition(timerX, topY + 86);
+      if (this.reconnectBanner) this.reconnectBanner.setPosition(timerX, topY + 112);
 
       const barOuterW = Math.max(220, Math.min(440, (rightX - leftX) / 2 - 68));
       this.hpBarMaxWidth = barOuterW - 8;
@@ -1268,7 +1366,7 @@
           if (this.rematchAcceptedLocal) return;
           this.rematchAcceptedLocal = true;
           this.restartTxt.setText('WAITING...');
-          window.onlineManager.setRematchAccepted(true);
+          window.onlineManager.setRematchReady(true);
           return;
         }
         window.soundManager.stopAllVoices();
@@ -1300,9 +1398,8 @@
       this.winButtonsGroup.setVisible(true);
     }
 
-    onOnlineRoomData(data) {
+    onOnlineMeta(data) {
       if (!data) return;
-
       if (data.hostName && this.p1Name !== data.hostName) {
         this.p1Name = data.hostName;
         this.p1NameLabel.setText(this.p1Name);
@@ -1311,124 +1408,130 @@
         this.p2Name = data.guestName;
         this.p2NameLabel.setText(this.p2Name);
       }
+    }
 
-      if (this.onlineRole === 'host') {
-        if (data.guestInput) {
-          this.remoteGuestInput = data.guestInput;
+    onGuestStateUpdate(s) {
+      if (!s || s.m !== this.matchId) return;
+
+      this.controlsLocked = Boolean(s.lk);
+      this.timerText.setText(String(s.t));
+
+      if (this.guestCountdownText) {
+        if (s.cd !== this.lastGuestCountdownLabel) {
+          this.lastGuestCountdownLabel = s.cd;
+          if (s.cd === 'FIGHT!') {
+            this.guestCountdownText.setText('FIGHT!');
+            this.guestCountdownText.setColor('#4ade80');
+            window.soundManager.playVoice('start');
+            this.tweens.add({
+              targets: this.guestCountdownText,
+              alpha: 0,
+              scale: 1.25,
+              duration: 600,
+              onComplete: () => {
+                if (this.guestCountdownText) this.guestCountdownText.destroy();
+                this.guestCountdownText = null;
+              }
+            });
+          } else if (s.cd) {
+            this.guestCountdownText.setText(s.cd);
+          }
         }
-        return;
       }
 
-      if (this.onlineRole === 'guest' && data.state) {
-        const s = data.state;
+      // Interpolate opponent (p1) from host state
+      this.p1.targetRemoteX = s.x1;
+      this.p1.hp = s.h1;
+      this.p1.state = s.s1;
+      this.p1.moveDir = s.d1 || 0;
+      this.p1.attackPhase = s.a1 || null;
+      if (!this.roundOver && s.p1 && this.p1.currentPose !== s.p1) {
+        this.applyPose(this.p1, s.p1);
+      }
+      this.p1.guardRing.setVisible(this.p1.state === 'block' && !this.p1.hasBlockPose);
 
-        if (this.roundOver && !s.roundOver) {
-          this.scene.restart();
-          return;
+      // Guest's own fighter (p2): host is authoritative for HP/hurt/roundOver, gentle drift correction for X
+      this.p2.hp = s.h2;
+      this.p2.targetRemoteX = s.x2;
+      if (s.s2 === 'hurt' && this.p2.state !== 'hurt') {
+        this.p2.state = 'hurt';
+        this.p2.stateTimer = 180;
+        this.p2.sprite.setTint(0xff9999);
+      }
+
+      this.updateHealthBars();
+
+      if (s.es && s.es > this.lastProcessedEventSeq && s.ev) {
+        this.lastProcessedEventSeq = s.es;
+        const ev = s.ev;
+        if (ev.type === 'move' && ev.who !== 'p2') {
+          window.soundManager.playSfx('move');
+        } else if (ev.type === 'punch' && ev.who !== 'p2') {
+          window.soundManager.playSfx('punch');
+        } else if (ev.type === 'kick' && ev.who !== 'p2') {
+          window.soundManager.playVoice('kick');
+        } else if (ev.type === 'hit') {
+          this.cameras.main.shake(ev.blocked ? 80 : 170, ev.blocked ? 0.004 : 0.012);
+          this.spawnImpactBurst(ev.x, ev.y, ev.blocked);
+          this.spawnComicText(ev.x, ev.y - 40, ev.blocked);
+          if (ev.voice) window.soundManager.playVoice(ev.voice);
         }
+      }
 
-        this.controlsLocked = Boolean(s.controlsLocked);
-        this.timerText.setText(String(s.timer));
-
-        if (this.guestCountdownText) {
-          if (s.countdownLabel !== this.lastGuestCountdownLabel) {
-            this.lastGuestCountdownLabel = s.countdownLabel;
-            if (s.countdownLabel === 'FIGHT!') {
-              this.guestCountdownText.setText('FIGHT!');
-              this.guestCountdownText.setColor('#4ade80');
-              window.soundManager.playVoice('start');
-              this.tweens.add({
-                targets: this.guestCountdownText,
-                alpha: 0,
-                scale: 1.25,
-                duration: 600,
-                onComplete: () => {
-                  if (this.guestCountdownText) this.guestCountdownText.destroy();
-                  this.guestCountdownText = null;
-                }
-              });
-            } else if (s.countdownLabel) {
-              this.guestCountdownText.setText(s.countdownLabel);
-            }
-          }
-        }
-
-        this.p1.targetRemoteX = s.p1X;
-        this.p2.targetRemoteX = s.p2X;
-        this.p1.hp = s.p1Hp;
-        this.p2.hp = s.p2Hp;
-        this.p1.state = s.p1State;
-        this.p2.state = s.p2State;
-        this.p1.moveDir = s.p1MoveDir || 0;
-        this.p2.moveDir = s.p2MoveDir || 0;
-        this.p1.attackPhase = s.p1AttackPhase || null;
-        this.p2.attackPhase = s.p2AttackPhase || null;
-
-        if (!this.roundOver) {
-          if (s.p1Pose && this.p1.currentPose !== s.p1Pose) this.applyPose(this.p1, s.p1Pose);
-          if (s.p2Pose && this.p2.currentPose !== s.p2Pose) this.applyPose(this.p2, s.p2Pose);
-          this.p1.guardRing.setVisible(this.p1.state === 'block' && !this.p1.hasBlockPose);
-          this.p2.guardRing.setVisible(this.p2.state === 'block' && !this.p2.hasBlockPose);
-        }
-
-        this.updateHealthBars();
-
-        if (s.eventSeq && s.eventSeq > this.lastProcessedEventSeq && s.lastEvent) {
-          this.lastProcessedEventSeq = s.eventSeq;
-          const ev = s.lastEvent;
-          if (ev.type === 'move') {
-            window.soundManager.playSfx('move');
-          } else if (ev.type === 'punch') {
-            window.soundManager.playSfx('punch');
-          } else if (ev.type === 'kick') {
-            window.soundManager.playVoice('kick');
-          } else if (ev.type === 'hit') {
-            this.cameras.main.shake(ev.blocked ? 80 : 170, ev.blocked ? 0.004 : 0.012);
-            this.spawnImpactBurst(ev.x, ev.y, ev.blocked);
-            this.spawnComicText(ev.x, ev.y - 40, ev.blocked);
-            if (ev.voice) window.soundManager.playVoice(ev.voice);
-          }
-        }
-
-        if (s.roundOver && !this.roundOver) {
-          this.triggerWinnerCelebration(s.winnerId || null, s.winBanner || 'MATCH OVER', s.winReason || '');
-        }
+      if (s.ro && !this.roundOver) {
+        this.triggerWinnerCelebration(s.wid || null, s.wb || 'MATCH OVER', s.wr || '');
       }
     }
 
-    pushHostState(eventObj = null) {
+    pushHostState(eventObj = null, force = false) {
       if (this.mode !== 'online' || this.onlineRole !== 'host') return;
       if (eventObj) {
         this.eventSeq += 1;
         this.lastEvent = eventObj;
+        this.pendingHostEvent = eventObj;
       }
+
+      const now = performance.now();
+      // Hard cap: at most 15 writes/sec (68ms minimum interval)
+      if (!force && now - this.lastHostPushMs < 68) {
+        return;
+      }
+      this.lastHostPushMs = now;
+      this.pendingHostEvent = null;
+
       window.onlineManager.pushState({
-        p1X: Math.round(this.p1.baseX),
-        p1Hp: this.p1.hp,
-        p1State: this.p1.state,
-        p1Pose: this.p1.currentPose,
-        p1MoveDir: this.p1.moveDir,
-        p1AttackPhase: this.p1.attackPhase,
-        p2X: Math.round(this.p2.baseX),
-        p2Hp: this.p2.hp,
-        p2State: this.p2.state,
-        p2Pose: this.p2.currentPose,
-        p2MoveDir: this.p2.moveDir,
-        p2AttackPhase: this.p2.attackPhase,
-        timer: Math.ceil(this.roundTime),
-        controlsLocked: this.controlsLocked,
-        countdownLabel: this.countdownLabel,
-        roundOver: this.roundOver,
-        winnerId: this.currentWinnerId,
-        winBanner: this.currentWinBanner,
-        winReason: this.currentWinReason,
-        eventSeq: this.eventSeq,
-        lastEvent: this.lastEvent
+        m: this.matchId,
+        x1: Math.round(this.p1.baseX),
+        x2: Math.round(this.p2.baseX),
+        h1: this.p1.hp,
+        h2: this.p2.hp,
+        s1: this.p1.state,
+        s2: this.p2.state,
+        p1: this.p1.currentPose,
+        p2: this.p2.currentPose,
+        d1: this.p1.moveDir,
+        d2: this.p2.moveDir,
+        a1: this.p1.attackPhase,
+        a2: this.p2.attackPhase,
+        t: Math.ceil(this.roundTime),
+        lk: this.controlsLocked,
+        cd: this.countdownLabel,
+        ro: this.roundOver,
+        wid: this.currentWinnerId,
+        wb: this.currentWinBanner,
+        wr: this.currentWinReason,
+        es: this.eventSeq,
+        ev: this.lastEvent
       });
     }
 
     update(time, delta) {
       this.elapsedMs += delta;
+
+      if (this.mode === 'online' && this.pingText && window.onlineManager) {
+        const ms = window.onlineManager.pingMs;
+        this.pingText.setText(ms !== null ? `Ping: ${ms} ms` : 'Ping: --');
+      }
 
       if (this.roundOver) {
         return;
@@ -1474,80 +1577,85 @@
       this.animateFighter(this.p2, delta);
 
       if (this.mode === 'online' && this.onlineRole === 'host') {
-        this.hostSyncTimer += delta;
-        if (this.hostSyncTimer >= 45) {
-          this.hostSyncTimer = 0;
-          this.pushHostState();
-        }
+        this.pushHostState(null, true);
       }
     }
 
     updateGuestClient(delta) {
-      const lerp = Math.min(1, delta * 0.028);
+      // Interpolate opponent (p1) smoothly
+      const lerp = Math.min(1, delta * 0.025);
       this.p1.baseX = Phaser.Math.Linear(this.p1.baseX, this.p1.targetRemoteX, lerp);
-      this.p2.baseX = Phaser.Math.Linear(this.p2.baseX, this.p2.targetRemoteX, lerp);
 
-      [this.p1, this.p2].forEach((f) => {
-        const showStars = f.hp > 0 && f.hp < 30;
-        f.stars.forEach((star, idx) => {
-          star.setVisible(showStars);
-          if (showStars) {
-            const angle = this.elapsedMs * 0.006 + (idx * Math.PI * 2) / 3;
-            star.x = f.baseX + Math.cos(angle) * 44;
-            star.y = FLOOR_Y - 445 + Math.sin(angle) * 12;
-            star.rotation += 0.08;
-          }
-        });
+      if (!this.controlsLocked && this.p2.state !== 'hurt' && this.p2.state !== 'win') {
+        // Immediate local 60fps prediction for Guest's own fighter (p2)
+        const moveDir = Phaser.Math.Clamp(
+          (this.keys.p1Left.isDown ? -1 : 0) +
+          (this.keys.p1Right.isDown ? 1 : 0) +
+          this.touchState.move,
+          -1,
+          1
+        );
+        const punchPressed =
+          Phaser.Input.Keyboard.JustDown(this.keys.p1Punch) ||
+          this.touchState.punchJustPressed;
+        const kickPressed =
+          Phaser.Input.Keyboard.JustDown(this.keys.p1Kick) ||
+          this.touchState.kickJustPressed;
+        const blockHeld = this.keys.p1Block.isDown || this.touchState.blockHeld;
+
+        this.touchState.punchJustPressed = false;
+        this.touchState.kickJustPressed = false;
+
+        this.applyFighterControls(this.p2, moveDir, punchPressed, kickPressed, blockHeld);
+
+        // Send guestInput ONLY when it changes
+        let changed = false;
+        if (punchPressed) {
+          this.guestPunchSeq += 1;
+          changed = true;
+        }
+        if (kickPressed) {
+          this.guestKickSeq += 1;
+          changed = true;
+        }
+        if (moveDir !== this.lastSentGuestMove || blockHeld !== this.lastSentGuestBlock) {
+          changed = true;
+        }
+
+        if (changed) {
+          this.lastSentGuestMove = moveDir;
+          this.lastSentGuestBlock = blockHeld;
+          window.onlineManager.pushGuestInput({
+            m: this.matchId,
+            mv: moveDir,
+            ps: this.guestPunchSeq,
+            ks: this.guestKickSeq,
+            bl: blockHeld
+          });
+        }
+      }
+
+      // Advance guest local attack/hurt timers & smooth drift reconciliation with host
+      this.updateFighter(this.p2, delta, true);
+      if (Math.abs(this.p2.baseX - this.p2.targetRemoteX) > 22) {
+        this.p2.baseX = Phaser.Math.Linear(this.p2.baseX, this.p2.targetRemoteX, Math.min(1, delta * 0.012));
+      }
+      this.enforceSpacing();
+
+      // Update stars for p1 (p2 handled in updateFighter)
+      const showP1Stars = this.p1.hp > 0 && this.p1.hp < 30;
+      this.p1.stars.forEach((star, idx) => {
+        star.setVisible(showP1Stars);
+        if (showP1Stars) {
+          const angle = this.elapsedMs * 0.006 + (idx * Math.PI * 2) / 3;
+          star.x = this.p1.baseX + Math.cos(angle) * 44;
+          star.y = FLOOR_Y - 445 + Math.sin(angle) * 12;
+          star.rotation += 0.08;
+        }
       });
 
       this.animateFighter(this.p1, delta);
       this.animateFighter(this.p2, delta);
-
-      if (this.controlsLocked) return;
-
-      const moveDir = Phaser.Math.Clamp(
-        (this.keys.p1Left.isDown ? -1 : 0) +
-        (this.keys.p1Right.isDown ? 1 : 0) +
-        this.touchState.move,
-        -1,
-        1
-      );
-      const punchPressed =
-        Phaser.Input.Keyboard.JustDown(this.keys.p1Punch) ||
-        this.touchState.punchJustPressed;
-      const kickPressed =
-        Phaser.Input.Keyboard.JustDown(this.keys.p1Kick) ||
-        this.touchState.kickJustPressed;
-      const blockHeld = this.keys.p1Block.isDown || this.touchState.blockHeld;
-
-      this.touchState.punchJustPressed = false;
-      this.touchState.kickJustPressed = false;
-
-      let immediate = false;
-      if (punchPressed) {
-        this.guestPunchSeq += 1;
-        immediate = true;
-      }
-      if (kickPressed) {
-        this.guestKickSeq += 1;
-        immediate = true;
-      }
-      if (moveDir !== this.lastSentGuestMove || blockHeld !== this.lastSentGuestBlock) {
-        immediate = true;
-      }
-
-      this.guestInputTimer += delta;
-      if (immediate || this.guestInputTimer >= 60) {
-        this.guestInputTimer = 0;
-        this.lastSentGuestMove = moveDir;
-        this.lastSentGuestBlock = blockHeld;
-        window.onlineManager.pushGuestInput({
-          move: moveDir,
-          punchSeq: this.guestPunchSeq,
-          kickSeq: this.guestKickSeq,
-          block: blockHeld
-        });
-      }
     }
 
     handleRemoteGuestInput() {
@@ -1555,18 +1663,20 @@
       if (f.state === 'hurt' || f.state === 'win') return;
 
       const inp = this.remoteGuestInput || {};
-      const moveDir = Phaser.Math.Clamp(Number(inp.move) || 0, -1, 1);
+      if (inp.m !== this.matchId) return;
+
+      const moveDir = Phaser.Math.Clamp(Number(inp.mv) || 0, -1, 1);
       let punch = false;
       let kick = false;
-      if (inp.punchSeq && inp.punchSeq > this.lastGuestPunchSeq) {
-        this.lastGuestPunchSeq = inp.punchSeq;
+      if (inp.ps && inp.ps > this.lastGuestPunchSeq) {
+        this.lastGuestPunchSeq = inp.ps;
         punch = true;
       }
-      if (inp.kickSeq && inp.kickSeq > this.lastGuestKickSeq) {
-        this.lastGuestKickSeq = inp.kickSeq;
+      if (inp.ks && inp.ks > this.lastGuestKickSeq) {
+        this.lastGuestKickSeq = inp.ks;
         kick = true;
       }
-      this.applyFighterControls(f, moveDir, punch, kick, Boolean(inp.block));
+      this.applyFighterControls(f, moveDir, punch, kick, Boolean(inp.bl));
     }
 
     handlePlayer1Input() {
@@ -1669,7 +1779,7 @@
           window.soundManager.playSfx('move');
           f.moveSoundCooldown = 300;
           if (this.mode === 'online' && this.onlineRole === 'host') {
-            this.pushHostState({ type: 'move' });
+            this.pushHostState({ type: 'move', who: f.id });
           }
         }
         f.wasMoving = true;
@@ -1699,7 +1809,7 @@
       this.applyPose(f, `${f.prefix}_idle`);
     }
 
-    updateFighter(f, delta) {
+    updateFighter(f, delta, isGuestPrediction = false) {
       if (f.cooldown > 0) f.cooldown -= delta;
       if (f.moveSoundCooldown > 0) f.moveSoundCooldown -= delta;
 
@@ -1722,16 +1832,16 @@
           this.applyPose(f, `${f.prefix}_${f.attackType}`);
           if (f.attackType === 'punch') {
             window.soundManager.playSfx('punch');
-            if (this.mode === 'online' && this.onlineRole === 'host') {
-              this.pushHostState({ type: 'punch' });
+            if (!isGuestPrediction && this.mode === 'online' && this.onlineRole === 'host') {
+              this.pushHostState({ type: 'punch', who: f.id });
             }
           } else {
             window.soundManager.playVoice('kick');
-            if (this.mode === 'online' && this.onlineRole === 'host') {
-              this.pushHostState({ type: 'kick' });
+            if (!isGuestPrediction && this.mode === 'online' && this.onlineRole === 'host') {
+              this.pushHostState({ type: 'kick', who: f.id });
             }
           }
-          if (!f.attackHitChecked) {
+          if (!isGuestPrediction && !f.attackHitChecked) {
             f.attackHitChecked = true;
             this.checkHit(f, f.opponent, f.attackType);
           }
@@ -1998,7 +2108,7 @@
       this.currentWinReason = reasonText;
 
       if (this.mode === 'online' && this.onlineRole === 'host') {
-        this.pushHostState();
+        this.pushHostState(null, true);
       }
 
       const reduced = prefersReducedMotion();
@@ -2128,10 +2238,12 @@
           });
         }
 
-        setTimeout(() => {
+        const btnTid = setTimeout(() => {
+          this.ownedTimers.delete(btnTid);
           if (this.sceneActiveToken !== token) return;
           this.winButtonsGroup.setVisible(true);
         }, 2000);
+        this.ownedTimers.add(btnTid);
       };
 
       if (reduced) {
@@ -2139,7 +2251,11 @@
       } else {
         this.time.timeScale = 0.35;
         this.tweens.timeScale = 0.35;
-        setTimeout(startCelebration, 480);
+        const slowTid = setTimeout(() => {
+          this.ownedTimers.delete(slowTid);
+          startCelebration();
+        }, 480);
+        this.ownedTimers.add(slowTid);
       }
     }
 

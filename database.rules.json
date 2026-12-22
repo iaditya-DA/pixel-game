@@ -33,9 +33,23 @@
           ".write": "auth != null && data.parent().child('hostUid').val() === auth.uid",
           ".validate": "newData.isBoolean()"
         },
+        "matchId": {
+          ".write": "auth != null && data.parent().child('hostUid').val() === auth.uid",
+          ".validate": "newData.isNumber()"
+        },
         "guestRematch": {
           ".write": "auth != null && (data.parent().child('guestUid').val() === auth.uid || (data.parent().child('hostUid').val() === auth.uid && !newData.exists()))",
           ".validate": "newData.isBoolean()"
+        },
+        "rematchReady": {
+          "host": {
+            ".write": "auth != null && data.parent().parent().child('hostUid').val() === auth.uid",
+            ".validate": "newData.isBoolean()"
+          },
+          "guest": {
+            ".write": "auth != null && (data.parent().parent().child('guestUid').val() === auth.uid || (data.parent().parent().child('hostUid').val() === auth.uid && !newData.exists()))",
+            ".validate": "newData.isBoolean()"
+          }
         },
         "status": {
           ".write": "auth != null && data.parent().child('hostUid').val() === auth.uid",

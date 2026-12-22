@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v3';
+const CACHE_VERSION = 'v4';
 const ASSET_CACHE = `ring-rumble-assets-${CACHE_VERSION}`;
 
 self.addEventListener('install', () => {

@@ -109,10 +109,6 @@ const DEFAULT_CHARACTERS = {
     }
   }
 };
-  if (!err) return fallback;
-  if (err.code && err.message) return `${err.code}: ${err.message}`;
-  return err.message || fallback;
-}
 
 function formatFirebaseError(err, fallback) {
   if (!err) return fallback;

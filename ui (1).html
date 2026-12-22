@@ -1,0 +1,35 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dhishoom Boxing UI</title>
+<link href="https://fonts.googleapis.com/css2?family=Bungee&family=Baloo+2:wght@600;800&display=swap" rel="stylesheet">
+<style>
+:root{--night:#1b1240;--blue:#2367e8;--red:#e8323f;--gold:#ffc51e;--cream:#fff6dc;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark}}
+body{margin:0;padding:12px;background:var(--night);color:var(--cream);font:600 16px 'Baloo 2',system-ui,sans-serif}
+.s{position:relative;aspect-ratio:16/9;max-width:800px;margin:0 auto 20px;border-radius:16px;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2%;background:linear-gradient(105deg,var(--blue) 0 49.6%,var(--cream) 49.6% 50.4%,var(--red) 50.4%);container-type:inline-size}
+h1,h2{font-family:Bungee,Impact,sans-serif;font-weight:400;margin:0;color:var(--gold);text-shadow:0 .1em 0 var(--night);text-align:center}
+h1{font-size:8cqw;transform:rotate(-3deg)}h2{font-size:5cqw}
+button,input,.code{font:800 2.8cqw 'Baloo 2',sans-serif;border:.4cqw solid var(--night);border-radius:2cqw;padding:.6cqw 3cqw;background:var(--cream);color:var(--night);box-shadow:0 .6cqw 0 var(--night);text-align:center}
+button:active{translate:0 .4cqw;box-shadow:none}.go{background:var(--gold)}
+.code{font:400 6cqw Bungee,monospace;letter-spacing:.15em}
+.row{display:flex;gap:2cqw}
+.hud{position:absolute;top:3%;left:3%;right:3%;display:flex;gap:2cqw;font-size:2.4cqw}
+.p{flex:1}.p i{display:block;height:2.6cqw;border:.4cqw solid var(--night);border-radius:2cqw;background:linear-gradient(90deg,var(--gold) 70%,var(--night) 0)}
+.p+b+.p{text-align:right}.p+b+.p i{transform:scaleX(-1)}
+.t{font:400 4cqw Bungee,sans-serif;background:var(--night);border-radius:2cqw;padding:0 2cqw;align-self:start}
+.joy,.act{position:absolute;bottom:5%;border-radius:50%;background:#1b1240aa;border:.4cqw solid var(--cream)}
+.joy{left:4%;width:17cqw;height:17cqw}.joy:after{content:"";position:absolute;inset:28%;border-radius:50%;background:var(--cream)}
+.act{width:11cqw;height:11cqw;display:grid;place-items:center;font-size:2.2cqw}
+#fight{background:radial-gradient(circle at 50% 0,#4a3a8c,#1b1240 70%)}
+.ring{position:absolute;inset:0;width:100%;height:100%}
+#fight>:not(.ring,.hud,.joy,.act){position:relative}
+.s:fullscreen{max-width:none;aspect-ratio:auto;width:100%;height:100%;border-radius:0;margin:0}
+</style></head><body>
+<section class="s" id="menu"><h1>Dhishoom<br>Boxing</h1><button class="go">Play with friend</button><div class="row"><button>Play vs CPU</button><button>2 players, 1 device</button></div></section>
+<section class="s" id="join"><h2>Enter your name</h2><input placeholder="Nickname" maxlength="12"><button class="go">Create room</button><div class="row"><input placeholder="Room code" maxlength="6"><button>Join room</button></div></section>
+<section class="s" id="lobby"><h2>Room code</h2><div class="code">K7P2QX</div><button class="go">Share code</button><div>Waiting for your friend</div></section>
+<section class="s" id="fight"><svg class="ring" viewBox="0 0 800 450" preserveAspectRatio="none" aria-hidden="true"><path d="M130 260H670L790 420H10Z" fill="#3f74d8"/><path d="M10 420H790V450H10Z" fill="#e8323f"/><g fill="none" stroke-width="7"><path stroke="#e8323f" d="M130 150H670M130 150L20 280M670 150L780 280"/><path stroke="#fff6dc" d="M130 185H670M130 185L20 330M670 185L780 330"/><path stroke="#2367e8" d="M130 220H670M130 220L20 380M670 220L780 380"/></g><path d="M130 130V260M670 130V260M20 260V420M780 260V420" stroke="#ffc51e" stroke-width="16" stroke-linecap="round"/></svg><div class="hud"><div class="p">Player 1<i></i></div><b class="t">60</b><div class="p">Player 2<i></i></div></div><h1>3</h1><div class="joy"></div><div class="act" style="right:17%">Kick</div><div class="act" style="right:4%;bottom:22%">Punch</div><div class="act" style="right:4%">Block</div></section>
+<section class="s" id="result"><h1>Player 1<br>wins!</h1><div class="row"><button class="go">Rematch</button><button>Menu</button></div></section>
+<section class="s" id="rotate"><h2>Rotate your phone</h2><div>This game is played in landscape</div></section>
+<button onclick="document.getElementById('fight').requestFullscreen?.()" style="display:block;margin:auto">Full screen ring</button>
+</body></html>

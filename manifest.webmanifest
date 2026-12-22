@@ -1,0 +1,17 @@
+{
+  "name": "Ring Rumble Boxing",
+  "short_name": "Ring Rumble",
+  "description": "2D Arcade Boxing Game",
+  "start_url": ".",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#1b1240",
+  "theme_color": "#1b1240",
+  "icons": [
+    {
+      "src": "assets/boy_win.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

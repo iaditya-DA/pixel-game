@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="screen-orientation" content="landscape" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#1b1240" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="data:," />
+  <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Baloo+2:wght@600;800&display=swap" rel="stylesheet" />
+  <title>Ring Rumble Boxing</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+</head>
+<body>
+  <div id="game-container"></div>
+
+  <!-- Global Fullscreen Toggle Button -->
+  <button id="btn-fullscreen" class="fs-toggle" title="Toggle Fullscreen" aria-label="Toggle Fullscreen">&#x26F6;</button>
+
+  <!-- Start / Title Overlay -->
+  <div id="start-overlay" class="overlay split-bg">
+    <div class="menu-card">
+      <div class="title-badge">2D ARCADE BOXING</div>
+      <h1 class="game-title">RING RUMBLE</h1>
+      <p class="subtitle">Boy (Blue Gloves) vs Girl (Red Gloves)</p>
+
+      <div id="mode-selector" class="mode-selector">
+        <button id="btn-mode-1p" class="mode-btn active" data-mode="1p">Play vs CPU</button>
+        <button id="btn-mode-2p" class="mode-btn" data-mode="2p">2 Players, 1 Device</button>
+        <button id="btn-mode-online" class="mode-btn" data-mode="online">Play with Friend</button>
+      </div>
+
+      <div id="online-panel" class="online-panel hidden">
+        <div class="name-row">
+          <input id="input-player-name" class="name-input" type="text" maxlength="12" placeholder="Your name (1-12 chars)" autocomplete="off" />
+        </div>
+        <div class="online-actions">
+          <button id="btn-create-room" class="comic-btn">Create Room</button>
+          <div class="join-group">
+            <input id="input-room-code" class="room-input" type="text" maxlength="6" placeholder="ROOM CODE" autocomplete="off" />
+            <button id="btn-join-room" class="comic-btn">Join Room</button>
+          </div>
+        </div>
+        <div id="room-code-box" class="room-code-box hidden">
+          <span>Room Code:</span>
+          <strong id="room-code-display">------</strong>
+          <button id="btn-leave-room" class="mini-btn">Leave</button>
+        </div>
+        <div id="lobby-players" class="lobby-players hidden">
+          <span id="lobby-host-name">Host: -</span>
+          <span class="lobby-vs">VS</span>
+          <span id="lobby-guest-name">Friend: Waiting...</span>
+        </div>
+        <div id="online-status" class="online-status">Enter your name, then create a room or enter a 6-character code to join.</div>
+      </div>
+
+      <div id="controls-info" class="controls-info">
+        <div class="control-col" id="p1-controls-summary"></div>
+        <div class="control-col" id="p2-controls-col"></div>
+      </div>
+
+      <div class="menu-actions">
+        <button id="btn-start" class="comic-btn go">START FIGHT</button>
+        <button id="btn-controls" class="comic-btn">Controls</button>
+        <button id="btn-sounds" class="comic-btn">Custom Sounds</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Controls Customization Modal -->
+  <div id="controls-modal" class="overlay hidden">
+    <div class="menu-card controls-card">
+      <div class="modal-header">
+        <h2>Controls</h2>
+        <button id="btn-close-controls" class="close-btn" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="controls-tabs">
+        <button id="tab-laptop" class="mode-btn active">Laptop Keys</button>
+        <button id="tab-phone" class="mode-btn">Phone Layout</button>
+      </div>
+
+      <div id="panel-laptop" class="controls-panel">
+        <p class="sound-hint">Click any action, then press a new key. Escape cancels. Duplicate keys are not allowed.</p>
+        <div class="keybind-grid">
+          <div class="keybind-col">
+            <h3>Player 1 (Boy)</h3>
+            <div id="p1-keybinds" class="keybind-list"></div>
+          </div>
+          <div class="keybind-col">
+            <h3>Player 2 (Girl)</h3>
+            <div id="p2-keybinds" class="keybind-list"></div>
+          </div>
+        </div>
+        <div id="keybind-status" class="sound-status"></div>
+      </div>
+
+      <div id="panel-phone" class="controls-panel hidden">
+        <p class="sound-hint">Customize the on-screen touch joystick and button positions and sizes.</p>
+        <div class="phone-layout-actions">
+          <button id="btn-edit-layout" class="comic-btn go">Edit Layout</button>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button id="btn-reset-controls" class="comic-btn">Reset to Default</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Interactive Phone Layout Editor Overlay -->
+  <div id="layout-editor" class="layout-editor hidden">
+    <div class="editor-toolbar">
+      <span>Drag controls &amp; adjust size:</span>
+      <label class="size-control">
+        <span id="selected-control-label">Joystick</span>
+        <input id="control-size-slider" type="range" min="28" max="105" value="72" />
+      </label>
+      <button id="btn-editor-reset" class="mini-btn">Reset</button>
+      <button id="btn-editor-done" class="mini-btn go">Done</button>
+    </div>
+    <div id="editor-stage" class="editor-stage"></div>
+  </div>
+
+  <!-- Sound Customizer Modal -->
+  <div id="sound-modal" class="overlay hidden">
+    <div class="menu-card sound-card">
+      <div class="modal-header">
+        <h2>Custom Sound FX</h2>
+        <button id="btn-close-sounds" class="close-btn" aria-label="Close">&times;</button>
+      </div>
+      <p class="sound-hint">Record (up to 3s) or upload a short audio clip for each action. Saved in your browser.</p>
+      <div id="sound-rows" class="sound-rows"></div>
+      <div id="sound-status" class="sound-status"></div>
+    </div>
+  </div>
+
+  <!-- Portrait Orientation Lock Screen -->
+  <div id="rotate-overlay" class="overlay hidden">
+    <div class="rotate-card">
+      <div class="phone-icon">&#x1F4F1;</div>
+      <h2>Rotate your phone</h2>
+      <p>This game is played in landscape mode.</p>
+    </div>
+  </div>
+
+  <script src="js/soundManager.js"></script>
+  <script src="js/controlsManager.js"></script>
+  <script type="module" src="firebase.js"></script>
+  <script defer src="js/game.js"></script>
+</body>
+</html>

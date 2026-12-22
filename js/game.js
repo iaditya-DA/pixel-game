@@ -1031,6 +1031,20 @@
       this.isTouch = isTouchDevice();
       if (this.isTouch && this.mode === '2p') this.mode = '1p';
 
+      // Register any pre-decoded custom character textures synchronously
+      if (window.onlineManager && window.onlineManager.charactersMap) {
+        Object.values(window.onlineManager.charactersMap).forEach((ch) => {
+          if (!ch || !ch.poses) return;
+          ['idle', 'punch', 'kick', 'block', 'win'].forEach((pose) => {
+            const p = ch.poses[pose];
+            const texKey = `${ch.id}_${pose}`;
+            if (p && p.imgEl && !this.textures.exists(texKey)) {
+              this.textures.addImage(texKey, p.imgEl);
+            }
+          });
+        });
+      }
+
       const resolveCharId = (id) => {
         if (!window.onlineManager) return id === 'girl' ? 'girl' : 'boy';
         const c = window.onlineManager.charactersMap[id];
@@ -2704,10 +2718,18 @@
     }
   }
 
-  function startOrRestartGame() {
+  async function startOrRestartGame() {
     window.soundManager.ensureContext();
     window.soundManager.preloadAssets();
     requestFullscreenAndLandscape();
+
+    if (window.onlineManager) {
+      const needed = selectedMode === 'online'
+        ? [onlineHostChar, onlineGuestChar]
+        : [selectedCharacter, selectedCharacter === 'boy' ? 'girl' : 'boy'];
+      await window.onlineManager.ensureCharactersReady(needed);
+    }
+
     startOverlay.classList.add('hidden');
 
     const w = gameContainer.clientWidth || window.innerWidth;

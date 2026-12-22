@@ -651,6 +651,45 @@ class OnlineManager {
     }
   }
 
+  _loadImageElement(src) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+
+  async ensureCharactersReady(charIds = []) {
+    await this.ensureAuth();
+    const needed = [...new Set(charIds.filter(Boolean))];
+    const missing = needed.some((id) => {
+      const c = this.charactersMap[id];
+      return !c || !c.poses || !c.poses.idle;
+    });
+    if (missing) {
+      await Promise.race([
+        this.loadCharacters(),
+        new Promise((r) => setTimeout(r, 5000))
+      ]);
+    }
+    // Pre-decode Image elements for all needed characters so Phaser can add them synchronously
+    await Promise.all(
+      needed.map(async (id) => {
+        const ch = this.charactersMap[id];
+        if (!ch || !ch.poses) return;
+        await Promise.all(
+          ['idle', 'punch', 'kick', 'block', 'win'].map(async (pose) => {
+            const p = ch.poses[pose];
+            if (p && p.url && !p.imgEl) {
+              p.imgEl = await this._loadImageElement(p.url);
+            }
+          })
+        );
+      })
+    );
+  }
+
   async loadCharacters() {
     await this.ensureAuth();
     const map = JSON.parse(JSON.stringify(DEFAULT_CHARACTERS));

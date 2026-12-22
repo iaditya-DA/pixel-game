@@ -21,8 +21,10 @@ import {
 
 import {
   getFirestore,
+  collection,
   doc,
   getDoc,
+  getDocs,
   setDoc,
   deleteDoc,
   Bytes,
@@ -70,6 +72,48 @@ function sanitizeUsername(rawName) {
   return trimmed;
 }
 
+function sanitizeCharId(raw) {
+  const id = (raw || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+  return /^[a-z0-9_-]{1,24}$/.test(id) ? id : 'boy';
+}
+
+const DEFAULT_CHARACTERS = {
+  boy: {
+    id: 'boy',
+    name: 'Boy (Blue Gloves)',
+    enabled: true,
+    scale: 1.0,
+    footOffset: 0,
+    builtIn: true,
+    poses: {
+      idle:  { url: 'assets/boy_idle.png',  width: 1097, height: 1434, maxY: 1419 },
+      punch: { url: 'assets/boy_punch.png', width: 1097, height: 1434, maxY: 1399 },
+      kick:  { url: 'assets/boy_kick.png',  width: 1097, height: 1434, maxY: 1412 },
+      block: { url: 'assets/boy_block.png', width: 1097, height: 1434, maxY: 1413 },
+      win:   { url: 'assets/boy_win.png',   width: 1097, height: 1434, maxY: 1415 }
+    }
+  },
+  girl: {
+    id: 'girl',
+    name: 'Girl (Red Gloves)',
+    enabled: true,
+    scale: 1.0,
+    footOffset: 0,
+    builtIn: true,
+    poses: {
+      idle:  { url: 'assets/girl_idle.png',  width: 1024, height: 1536, maxY: 1531 },
+      punch: { url: 'assets/girl_punch.png', width: 1024, height: 1536, maxY: 1482 },
+      kick:  { url: 'assets/girl_kick.png',  width: 1024, height: 1536, maxY: 1491 },
+      block: null,
+      win:   { url: 'assets/girl_win.png',   width: 1024, height: 1536, maxY: 1517 }
+    }
+  }
+};
+  if (!err) return fallback;
+  if (err.code && err.message) return `${err.code}: ${err.message}`;
+  return err.message || fallback;
+}
+
 function formatFirebaseError(err, fallback) {
   if (!err) return fallback;
   if (err.code && err.message) return `${err.code}: ${err.message}`;
@@ -103,6 +147,7 @@ class OnlineManager {
     this.onSocialChange = null;
 
     this.metaCache = {};
+    this.charactersMap = JSON.parse(JSON.stringify(DEFAULT_CHARACTERS));
     this.friendsMap = {}; // uid -> { uid, name, playerId, character, online }
     this.friendRequests = {}; // fromUid -> req
     this.matchInvites = {}; // fromUid -> invite
@@ -155,7 +200,7 @@ class OnlineManager {
   async createProfile(rawName, selectedChar = 'boy') {
     const name = sanitizeUsername(rawName);
     const uid = await this.ensureAuth();
-    const character = selectedChar === 'girl' ? 'girl' : 'boy';
+    const character = sanitizeCharId(selectedChar);
 
     // Reserve a unique BX-XXXXX Player ID with a transaction
     let playerId = null;
@@ -202,7 +247,7 @@ class OnlineManager {
   }
 
   async saveSelectedCharacter(char) {
-    const valid = char === 'girl' ? 'girl' : 'boy';
+    const valid = sanitizeCharId(char);
     if (this.profile) {
       this.profile.character = valid;
       if (this.onProfileChange) this.onProfileChange(this.profile);
@@ -532,6 +577,199 @@ class OnlineManager {
     await remove(ref(db, `rooms/${roomCode}`));
   }
 
+  async adminDeleteInactiveRooms() {
+    const rooms = await this.adminListRooms();
+    const inactive = rooms.filter((r) => r.status !== 'playing');
+    await Promise.all(inactive.map((r) => remove(ref(db, `rooms/${r.code}`))));
+    return inactive.length;
+  }
+
+  // ===== CHARACTERS (FIRESTORE) =====
+
+  _uint8ToWebpDataUrl(bytes) {
+    let binary = '';
+    const chunk = 8192;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return `data:image/webp;base64,${btoa(binary)}`;
+  }
+
+  async processCharacterImage(file) {
+    if (!file) throw new Error('No file selected.');
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const i = new Image();
+        i.onload = () => resolve(i);
+        i.onerror = () => reject(new Error('Invalid image file.'));
+        i.src = url;
+      });
+
+      const targetH = 512;
+      const aspect = img.width / img.height;
+      const targetW = Math.max(64, Math.round(targetH * aspect));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, targetW, targetH);
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+
+      const imgData = ctx.getImageData(0, 0, targetW, targetH).data;
+      let hasTransparent = false;
+      let maxY = 0;
+      for (let y = 0; y < targetH; y++) {
+        for (let x = 0; x < targetW; x++) {
+          const a = imgData[(y * targetW + x) * 4 + 3];
+          if (a < 250) hasTransparent = true;
+          if (a > 10 && y > maxY) maxY = y;
+        }
+      }
+
+      if (!hasTransparent) {
+        throw new Error('Image must have a transparent background.');
+      }
+
+      let blob = null;
+      for (const q of [0.88, 0.76, 0.64, 0.50]) {
+        blob = await new Promise((res) => canvas.toBlob(res, 'image/webp', q));
+        if (blob && blob.size <= 204800) break;
+      }
+
+      if (!blob || blob.size > 204800) {
+        throw new Error('Image exceeds 200 KB even after WebP compression.');
+      }
+
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      return {
+        bytes,
+        dataUrl: this._uint8ToWebpDataUrl(bytes),
+        width: targetW,
+        height: targetH,
+        maxY: maxY || targetH - 1
+      };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async loadCharacters() {
+    await this.ensureAuth();
+    const map = JSON.parse(JSON.stringify(DEFAULT_CHARACTERS));
+    try {
+      const snap = await getDocs(collection(firestore, 'characters'));
+      const docs = [];
+      snap.forEach((d) => docs.push({ id: d.id, ...d.data() }));
+
+      await Promise.all(
+        docs.map(async (c) => {
+          const id = sanitizeCharId(c.id);
+          const base = map[id] || {
+            id,
+            name: c.name || id,
+            enabled: true,
+            scale: 1.0,
+            footOffset: 0,
+            builtIn: false,
+            poses: {}
+          };
+          base.name = c.name || base.name;
+          base.enabled = c.enabled !== false;
+          base.scale = typeof c.scale === 'number' ? c.scale : 1.0;
+          base.footOffset = typeof c.footOffset === 'number' ? c.footOffset : 0;
+          base.builtIn = id === 'boy' || id === 'girl';
+
+          const poseSnap = await getDocs(collection(firestore, 'characters', id, 'poses'));
+          poseSnap.forEach((pDoc) => {
+            const p = pDoc.data();
+            if (p && p.image && typeof p.image.toUint8Array === 'function') {
+              const bytes = p.image.toUint8Array();
+              base.poses[pDoc.id] = {
+                url: this._uint8ToWebpDataUrl(bytes),
+                width: p.width || 400,
+                height: p.height || 512,
+                maxY: p.maxY || 500
+              };
+            }
+          });
+          map[id] = base;
+        })
+      );
+    } catch (err) {
+      console.warn('[Characters] Failed to load custom characters, using defaults:', err);
+    }
+    this.charactersMap = map;
+    return Object.values(this.charactersMap);
+  }
+
+  getEnabledCharacters() {
+    return Object.values(this.charactersMap).filter((c) => c.enabled !== false);
+  }
+
+  getCharacter(id) {
+    return this.charactersMap[id] || this.charactersMap.boy || DEFAULT_CHARACTERS.boy;
+  }
+
+  async adminSaveCharacter(id, meta, poseMap = {}) {
+    const cleanId = sanitizeCharId(id);
+    const name = (meta.name || '').trim();
+    if (name.length < 2 || name.length > 20) {
+      throw new Error('Character name must be 2 to 20 characters.');
+    }
+
+    const builtIn = cleanId === 'boy' || cleanId === 'girl';
+    const existing = this.charactersMap[cleanId];
+    const enabled = meta.enabled !== false;
+
+    if (!enabled) {
+      const othersEnabled = Object.values(this.charactersMap).some((c) => c.id !== cleanId && c.enabled !== false);
+      if (!othersEnabled) {
+        throw new Error('At least one character must remain enabled.');
+      }
+    }
+
+    await setDoc(doc(firestore, 'characters', cleanId), {
+      id: cleanId,
+      name,
+      enabled,
+      scale: Number(meta.scale) || 1.0,
+      footOffset: Number(meta.footOffset) || 0,
+      builtIn,
+      updatedAt: serverTimestamp()
+    });
+
+    for (const [pose, pData] of Object.entries(poseMap)) {
+      if (!pData || !pData.bytes) continue;
+      await setDoc(doc(firestore, 'characters', cleanId, 'poses', pose), {
+        pose,
+        image: Bytes.fromUint8Array(pData.bytes),
+        width: pData.width,
+        height: pData.height,
+        maxY: pData.maxY,
+        updatedAt: serverTimestamp()
+      });
+    }
+
+    await this.loadCharacters();
+    return this.charactersMap[cleanId];
+  }
+
+  async adminDeleteCharacter(id) {
+    if (id === 'boy' || id === 'girl') {
+      throw new Error('Built-in characters Boy and Girl cannot be deleted.');
+    }
+    const othersEnabled = Object.values(this.charactersMap).some((c) => c.id !== id && c.enabled !== false);
+    if (!othersEnabled) {
+      throw new Error('At least one character must remain enabled.');
+    }
+    const poses = ['idle', 'punch', 'kick', 'block', 'win'];
+    await Promise.all(poses.map((p) => deleteDoc(doc(firestore, 'characters', id, 'poses', p))));
+    await deleteDoc(doc(firestore, 'characters', id));
+    await this.loadCharacters();
+  }
+
   // ===== ROOM & MATCH SYNC =====
 
   getListenerCount() {
@@ -665,7 +903,7 @@ class OnlineManager {
       throw new Error('Your account is banned from online features.');
     }
     const hostName = (rawName || 'Player').trim().slice(0, 12) || 'Player';
-    const hostChar = char === 'girl' ? 'girl' : 'boy';
+    const hostChar = sanitizeCharId(char);
     await this.leaveRoom();
     const uid = await this.ensureAuth();
     const code = normalizeRoomCode(generateCode(6));
@@ -700,7 +938,7 @@ class OnlineManager {
       throw new Error('Your account is banned from online features.');
     }
     const guestName = (rawName || 'Player').trim().slice(0, 12) || 'Player';
-    const guestChar = char === 'girl' ? 'girl' : 'boy';
+    const guestChar = sanitizeCharId(char);
     const code = normalizeRoomCode(rawCode);
     if (!/^[A-Z0-9]{6}$/.test(code)) {
       throw new Error('Enter a valid 6-character room code.');
@@ -780,7 +1018,7 @@ class OnlineManager {
   async setRoomCharacter(char) {
     if (!this.roomCode || !this.role) return;
     const field = this.role === 'host' ? 'hostChar' : 'guestChar';
-    await set(ref(db, `rooms/${this.roomCode}/${field}`), char === 'girl' ? 'girl' : 'boy');
+    await set(ref(db, `rooms/${this.roomCode}/${field}`), sanitizeCharId(char));
   }
 
   async setRoomReady(ready) {

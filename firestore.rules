@@ -6,6 +6,23 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
+    match /characters/{charId} {
+      allow get, list: if request.auth != null;
+      allow create, update, delete: if request.auth != null
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+
+      match /poses/{pose} {
+        allow get, list: if request.auth != null;
+        allow create, update: if request.auth != null
+          && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+          && pose in ['idle', 'punch', 'kick', 'block', 'win']
+          && request.resource.data.image is bytes
+          && request.resource.data.image.size() <= 204800;
+        allow delete: if request.auth != null
+          && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+      }
+    }
+
     match /users/{uid}/sounds/{slot} {
       allow get: if request.auth != null;
       allow list: if false;

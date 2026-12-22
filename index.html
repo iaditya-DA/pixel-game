@@ -70,10 +70,8 @@
           </div>
         </div>
         <div id="online-char-ready" class="online-char-ready hidden">
-          <div class="char-toggle-group">
+          <div id="lobby-char-buttons" class="char-toggle-group">
             <span>Your Fighter:</span>
-            <button id="btn-lobby-boy" class="mini-btn go">Boy</button>
-            <button id="btn-lobby-girl" class="mini-btn">Girl</button>
           </div>
           <button id="btn-online-ready" class="comic-btn go">READY</button>
         </div>
@@ -155,16 +153,7 @@
         <h2>Choose Your Character</h2>
         <button id="btn-close-character" class="close-btn" aria-label="Close">&times;</button>
       </div>
-      <div class="char-grid">
-        <button id="card-char-boy" class="char-option selected" data-char="boy">
-          <img id="img-char-boy" src="assets/boy_win.png" alt="Boy Boxer" />
-          <strong>Boy (Blue Gloves)</strong>
-        </button>
-        <button id="card-char-girl" class="char-option" data-char="girl">
-          <img id="img-char-girl" src="assets/girl_idle.png" alt="Girl Boxer" />
-          <strong>Girl (Red Gloves)</strong>
-        </button>
-      </div>
+      <div id="char-grid" class="char-grid"></div>
       <div class="menu-actions">
         <button id="btn-char-confirm" class="comic-btn go">FIGHT!</button>
       </div>
@@ -259,32 +248,56 @@
     <button id="btn-result-menu" class="comic-btn">MENU</button>
   </div>
 
-  <!-- Admin Panel Modal -->
-  <div id="admin-modal" class="overlay hidden">
-    <div class="menu-card admin-card">
-      <div class="modal-header">
-        <h2>Admin Panel</h2>
-        <button id="btn-close-admin" class="close-btn" aria-label="Close">&times;</button>
-      </div>
-
-      <div class="controls-tabs">
-        <button id="tab-admin-players" class="mode-btn active">Players</button>
-        <button id="tab-admin-rooms" class="mode-btn">Rooms</button>
-        <button id="btn-admin-refresh" class="mini-btn">Refresh</button>
-      </div>
-
-      <div id="panel-admin-players">
-        <div class="form-row">
-          <input id="input-admin-search" class="name-input" type="text" maxlength="20" placeholder="Search by name or Player ID" autocomplete="off" />
+  <!-- Full-Screen Admin Panel Modal -->
+  <div id="admin-modal" class="overlay admin-fullscreen hidden">
+    <div class="admin-shell">
+      <div class="admin-fixed-top">
+        <div class="modal-header">
+          <h2>Admin Panel</h2>
+          <button id="btn-close-admin" class="close-btn" aria-label="Close">&times;</button>
         </div>
-        <div id="admin-players-list" class="admin-list"></div>
+
+        <div class="controls-tabs">
+          <button id="tab-admin-players" class="mode-btn active">Players</button>
+          <button id="tab-admin-chars" class="mode-btn">Characters</button>
+          <button id="tab-admin-rooms" class="mode-btn">Rooms</button>
+          <button id="btn-admin-refresh" class="mini-btn">Refresh</button>
+        </div>
+        <div id="admin-status" class="sound-status"></div>
       </div>
 
-      <div id="panel-admin-rooms" class="hidden">
-        <div id="admin-rooms-list" class="admin-list"></div>
-      </div>
+      <div class="admin-scroll-body">
+        <div id="panel-admin-players">
+          <div class="form-row">
+            <input id="input-admin-search" class="name-input" type="text" maxlength="20" placeholder="Search by name or Player ID" autocomplete="off" />
+          </div>
+          <div id="admin-players-list" class="admin-list"></div>
+        </div>
 
-      <div id="admin-status" class="sound-status"></div>
+        <div id="panel-admin-chars" class="hidden">
+          <div class="char-editor-box">
+            <h3 id="char-form-title">Add New Character</h3>
+            <div class="form-row">
+              <input id="input-char-name" class="name-input" type="text" maxlength="20" placeholder="Character name (2-20 chars)" autocomplete="off" />
+              <label class="range-label">Size <input id="input-char-scale" type="range" min="0.7" max="1.3" step="0.02" value="1" /></label>
+              <label class="range-label">Foot <input id="input-char-foot" type="range" min="-40" max="40" step="2" value="0" /></label>
+            </div>
+            <div id="char-pose-pickers" class="char-pose-pickers"></div>
+            <div class="form-row">
+              <button id="btn-save-char" class="comic-btn go">Save Character</button>
+              <button id="btn-cancel-char-edit" class="mini-btn hidden">Cancel Edit</button>
+            </div>
+          </div>
+          <div id="admin-chars-list" class="admin-list"></div>
+        </div>
+
+        <div id="panel-admin-rooms" class="hidden">
+          <div class="form-row">
+            <button id="btn-admin-delete-inactive" class="comic-btn">Delete Inactive Rooms</button>
+          </div>
+          <div id="admin-rooms-list" class="admin-list"></div>
+        </div>
+      </div>
     </div>
   </div>
 

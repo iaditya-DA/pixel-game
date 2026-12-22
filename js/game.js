@@ -78,8 +78,7 @@
   const lobbyHostCharEl = document.getElementById('lobby-host-char');
   const lobbyGuestCharEl = document.getElementById('lobby-guest-char');
   const onlineCharReadyEl = document.getElementById('online-char-ready');
-  const btnLobbyBoy = document.getElementById('btn-lobby-boy');
-  const btnLobbyGirl = document.getElementById('btn-lobby-girl');
+  const lobbyCharButtonsEl = document.getElementById('lobby-char-buttons');
   const btnOnlineReady = document.getElementById('btn-online-ready');
   const btnLeaveRoom = document.getElementById('btn-leave-room');
 
@@ -110,10 +109,7 @@
 
   const characterModal = document.getElementById('character-modal');
   const btnCloseCharacter = document.getElementById('btn-close-character');
-  const cardCharBoy = document.getElementById('card-char-boy');
-  const cardCharGirl = document.getElementById('card-char-girl');
-  const imgCharBoy = document.getElementById('img-char-boy');
-  const imgCharGirl = document.getElementById('img-char-girl');
+  const charGridEl = document.getElementById('char-grid');
   const btnCharConfirm = document.getElementById('btn-char-confirm');
 
   const friendsModal = document.getElementById('friends-modal');
@@ -134,13 +130,24 @@
   const adminModal = document.getElementById('admin-modal');
   const btnCloseAdmin = document.getElementById('btn-close-admin');
   const tabAdminPlayers = document.getElementById('tab-admin-players');
+  const tabAdminChars = document.getElementById('tab-admin-chars');
   const tabAdminRooms = document.getElementById('tab-admin-rooms');
   const btnAdminRefresh = document.getElementById('btn-admin-refresh');
   const panelAdminPlayers = document.getElementById('panel-admin-players');
+  const panelAdminChars = document.getElementById('panel-admin-chars');
   const panelAdminRooms = document.getElementById('panel-admin-rooms');
   const inputAdminSearch = document.getElementById('input-admin-search');
   const adminPlayersList = document.getElementById('admin-players-list');
+  const adminCharsList = document.getElementById('admin-chars-list');
   const adminRoomsList = document.getElementById('admin-rooms-list');
+  const btnAdminDeleteInactive = document.getElementById('btn-admin-delete-inactive');
+  const charFormTitle = document.getElementById('char-form-title');
+  const inputCharName = document.getElementById('input-char-name');
+  const inputCharScale = document.getElementById('input-char-scale');
+  const inputCharFoot = document.getElementById('input-char-foot');
+  const charPosePickersEl = document.getElementById('char-pose-pickers');
+  const btnSaveChar = document.getElementById('btn-save-char');
+  const btnCancelCharEdit = document.getElementById('btn-cancel-char-edit');
   const adminStatus = document.getElementById('admin-status');
 
   const confirmModal = document.getElementById('confirm-modal');
@@ -209,22 +216,77 @@
 
   try {
     const savedChar = localStorage.getItem(CHAR_STORAGE_KEY);
-    if (savedChar === 'boy' || savedChar === 'girl') selectedCharacter = savedChar;
+    if (savedChar) selectedCharacter = savedChar;
   } catch (e) {}
 
+  function getEnabledCharsList() {
+    if (window.onlineManager && typeof window.onlineManager.getEnabledCharacters === 'function') {
+      const list = window.onlineManager.getEnabledCharacters();
+      if (list.length > 0) return list;
+    }
+    return [
+      { id: 'boy', name: 'Boy (Blue Gloves)', poses: { idle: { url: 'assets/boy_idle.png' }, win: { url: 'assets/boy_win.png' } } },
+      { id: 'girl', name: 'Girl (Red Gloves)', poses: { idle: { url: 'assets/girl_idle.png' }, win: { url: 'assets/girl_win.png' } } }
+    ];
+  }
+
+  function renderCharacterSelectGrid() {
+    const enabled = getEnabledCharsList();
+    if (!enabled.some((c) => c.id === selectedCharacter)) {
+      selectedCharacter = enabled[0].id;
+    }
+    charGridEl.innerHTML = '';
+    enabled.forEach((c) => {
+      const isSel = c.id === selectedCharacter;
+      const btn = document.createElement('button');
+      btn.className = `char-option ${isSel ? 'selected' : ''}`;
+      btn.dataset.char = c.id;
+
+      const img = document.createElement('img');
+      const poseObj = isSel ? (c.poses && (c.poses.win || c.poses.idle)) : (c.poses && c.poses.idle);
+      img.src = (poseObj && poseObj.url) || 'assets/boy_idle.png';
+      img.alt = c.name;
+
+      const strong = document.createElement('strong');
+      strong.textContent = c.name;
+
+      btn.appendChild(img);
+      btn.appendChild(strong);
+      btn.addEventListener('click', () => setSelectedCharacter(c.id, true));
+      charGridEl.appendChild(btn);
+    });
+  }
+
+  function renderLobbyCharButtons() {
+    const enabled = getEnabledCharsList();
+    lobbyCharButtonsEl.innerHTML = '';
+    const label = document.createElement('span');
+    label.textContent = 'Your Fighter:';
+    lobbyCharButtonsEl.appendChild(label);
+
+    enabled.forEach((c) => {
+      const btn = document.createElement('button');
+      btn.className = `mini-btn ${selectedCharacter === c.id ? 'go' : ''}`;
+      btn.textContent = c.name.split(' ')[0];
+      btn.addEventListener('click', () => {
+        setSelectedCharacter(c.id, true);
+        if (window.onlineManager && window.onlineManager.roomCode) {
+          window.onlineManager.setRoomCharacter(c.id);
+        }
+      });
+      lobbyCharButtonsEl.appendChild(btn);
+    });
+  }
+
   function setSelectedCharacter(char, persistToCloud = true) {
-    selectedCharacter = char === 'girl' ? 'girl' : 'boy';
+    const enabled = getEnabledCharsList();
+    selectedCharacter = enabled.some((c) => c.id === char) ? char : enabled[0].id;
     try {
       localStorage.setItem(CHAR_STORAGE_KEY, selectedCharacter);
     } catch (e) {}
 
-    cardCharBoy.classList.toggle('selected', selectedCharacter === 'boy');
-    cardCharGirl.classList.toggle('selected', selectedCharacter === 'girl');
-    imgCharBoy.src = selectedCharacter === 'boy' ? 'assets/boy_win.png' : 'assets/boy_idle.png';
-    imgCharGirl.src = selectedCharacter === 'girl' ? 'assets/girl_win.png' : 'assets/girl_idle.png';
-
-    btnLobbyBoy.classList.toggle('go', selectedCharacter === 'boy');
-    btnLobbyGirl.classList.toggle('go', selectedCharacter === 'girl');
+    renderCharacterSelectGrid();
+    renderLobbyCharButtons();
 
     if (persistToCloud && window.onlineManager && window.onlineManager.profile) {
       window.onlineManager.saveSelectedCharacter(selectedCharacter);
@@ -418,18 +480,21 @@
     if (!data) return;
     onlineHostName = data.hostName || 'Host';
     onlineGuestName = data.guestName || 'Friend';
-    onlineHostChar = data.hostChar === 'girl' ? 'girl' : 'boy';
-    onlineGuestChar = data.guestChar === 'girl' ? 'girl' : 'boy';
+    onlineHostChar = data.hostChar || 'boy';
+    onlineGuestChar = data.guestChar || 'girl';
+
+    const getCharLabel = (id) => {
+      if (window.onlineManager) return window.onlineManager.getCharacter(id).name.split(' ')[0];
+      return id === 'girl' ? 'Girl' : 'Boy';
+    };
 
     lobbyPlayersEl.classList.remove('hidden');
     lobbyHostNameEl.textContent = `Host: ${onlineHostName}`;
-    const hostCharLabel = onlineHostChar === 'girl' ? 'Girl' : 'Boy';
-    lobbyHostCharEl.textContent = `${hostCharLabel} • ${data.hostReady ? 'Ready' : 'Not Ready'}`;
+    lobbyHostCharEl.textContent = `${getCharLabel(onlineHostChar)} • ${data.hostReady ? 'Ready' : 'Not Ready'}`;
 
     if (data.guestName) {
       lobbyGuestNameEl.textContent = `Friend: ${onlineGuestName}`;
-      const guestCharLabel = onlineGuestChar === 'girl' ? 'Girl' : 'Boy';
-      lobbyGuestCharEl.textContent = `${guestCharLabel} • ${data.guestReady ? 'Ready' : 'Not Ready'}`;
+      lobbyGuestCharEl.textContent = `${getCharLabel(onlineGuestChar)} • ${data.guestReady ? 'Ready' : 'Not Ready'}`;
       onlineCharReadyEl.classList.remove('hidden');
     } else {
       lobbyGuestNameEl.textContent = 'Friend: Waiting...';
@@ -619,20 +684,6 @@
     } catch (err) {
       onlineRole = null;
       onlineStatus.textContent = err.message || 'Failed to join room.';
-    }
-  });
-
-  btnLobbyBoy.addEventListener('click', () => {
-    setSelectedCharacter('boy', true);
-    if (window.onlineManager && window.onlineManager.roomCode) {
-      window.onlineManager.setRoomCharacter('boy');
-    }
-  });
-
-  btnLobbyGirl.addEventListener('click', () => {
-    setSelectedCharacter('girl', true);
-    if (window.onlineManager && window.onlineManager.roomCode) {
-      window.onlineManager.setRoomCharacter('girl');
     }
   });
 
@@ -959,6 +1010,18 @@
       Object.keys(POSE_META).forEach((key) => {
         this.load.image(key, `assets/${key}.png`);
       });
+      if (window.onlineManager && window.onlineManager.charactersMap) {
+        Object.values(window.onlineManager.charactersMap).forEach((ch) => {
+          if (!ch || !ch.poses) return;
+          ['idle', 'punch', 'kick', 'block', 'win'].forEach((pose) => {
+            const p = ch.poses[pose];
+            const texKey = `${ch.id}_${pose}`;
+            if (p && p.url && p.url.startsWith('data:') && !this.textures.exists(texKey)) {
+              this.load.image(texKey, p.url);
+            }
+          });
+        });
+      }
     }
 
     create() {
@@ -968,10 +1031,17 @@
       this.isTouch = isTouchDevice();
       if (this.isTouch && this.mode === '2p') this.mode = '1p';
 
+      const resolveCharId = (id) => {
+        if (!window.onlineManager) return id === 'girl' ? 'girl' : 'boy';
+        const c = window.onlineManager.charactersMap[id];
+        return (c && c.enabled !== false) ? c.id : 'boy';
+      };
+
       this.p1Name = this.mode === 'online' ? onlineHostName : (this.mode === '1p' ? 'YOU' : 'PLAYER 1');
       this.p2Name = this.mode === 'online' ? onlineGuestName : (this.mode === '1p' ? 'CPU' : 'PLAYER 2');
-      this.p1Prefix = this.mode === 'online' ? onlineHostChar : selectedCharacter;
-      this.p2Prefix = this.mode === 'online' ? onlineGuestChar : (this.p1Prefix === 'boy' ? 'girl' : 'boy');
+      this.p1Prefix = resolveCharId(this.mode === 'online' ? onlineHostChar : selectedCharacter);
+      const fallbackOpp = this.p1Prefix === 'boy' ? 'girl' : 'boy';
+      this.p2Prefix = resolveCharId(this.mode === 'online' ? onlineGuestChar : fallbackOpp);
 
       this.input.addPointer(3);
       this.roundTime = ROUND_SECONDS;
@@ -1327,13 +1397,20 @@
 
     createFighters() {
       const sameChar = this.p1Prefix === this.p2Prefix;
+      const hasBlock = (id) => {
+        if (window.onlineManager) {
+          const ch = window.onlineManager.getCharacter(id);
+          return Boolean(ch && ch.poses && ch.poses.block);
+        }
+        return id === 'boy';
+      };
 
       this.p1 = this.makeFighter({
         id: 'p1',
         prefix: this.p1Prefix,
         x: 390,
         flipX: false,
-        hasBlockPose: this.p1Prefix === 'boy',
+        hasBlockPose: hasBlock(this.p1Prefix),
         phaseOffset: 0,
         sameCharTint: null
       });
@@ -1343,7 +1420,7 @@
         prefix: this.p2Prefix,
         x: 890,
         flipX: true,
-        hasBlockPose: this.p2Prefix === 'boy',
+        hasBlockPose: hasBlock(this.p2Prefix),
         phaseOffset: 1.7,
         sameCharTint: sameChar ? 0xffd166 : null
       });
@@ -1414,11 +1491,41 @@
       return fighter;
     }
 
+    getPoseMeta(poseKey) {
+      if (POSE_META[poseKey] && (!window.onlineManager || !window.onlineManager.charactersMap[poseKey.split('_')[0]])) {
+        return { ...POSE_META[poseKey], footOffset: 0 };
+      }
+      const idx = poseKey.lastIndexOf('_');
+      const charId = idx > 0 ? poseKey.slice(0, idx) : 'boy';
+      const poseName = idx > 0 ? poseKey.slice(idx + 1) : 'idle';
+      const ch = window.onlineManager ? window.onlineManager.getCharacter(charId) : null;
+      if (ch && ch.poses) {
+        const p = ch.poses[poseName] || ch.poses.idle;
+        const idle = ch.poses.idle || p;
+        if (p && idle) {
+          const baseScale = (432 / idle.height) * (ch.scale || 1.0);
+          return {
+            w: p.width,
+            h: p.height,
+            maxY: p.maxY,
+            scale: baseScale,
+            footOffset: ch.footOffset || 0
+          };
+        }
+      }
+      return { ...(POSE_META[poseKey] || POSE_META.boy_idle), footOffset: 0 };
+    }
+
     applyPose(fighter, poseKey) {
-      if (!POSE_META[poseKey]) return;
-      fighter.currentPose = poseKey;
-      const meta = POSE_META[poseKey];
-      fighter.sprite.setTexture(poseKey);
+      let resolvedKey = poseKey;
+      if (!this.textures.exists(resolvedKey)) {
+        const fallbackIdle = `${fighter.prefix}_idle`;
+        resolvedKey = this.textures.exists(fallbackIdle) ? fallbackIdle : 'boy_idle';
+      }
+      fighter.currentPose = resolvedKey;
+      const meta = this.getPoseMeta(resolvedKey);
+      fighter.footOffset = meta.footOffset || 0;
+      fighter.sprite.setTexture(resolvedKey);
       fighter.sprite.setOrigin(0.5, (meta.maxY + 1) / meta.h);
       fighter.sprite.setScale(meta.scale);
     }
@@ -2148,10 +2255,11 @@
     }
 
     animateFighter(f, delta) {
-      const meta = POSE_META[f.currentPose];
+      const meta = this.getPoseMeta(f.currentPose);
+      const baseFloorY = FLOOR_Y + (f.footOffset || 0);
       const facing = f.sprite.flipX ? -1 : 1;
       let targetOffsetX = 0;
-      let targetY = FLOOR_Y;
+      let targetY = baseFloorY;
       let targetAngle = 0;
       let scaleYFactor = 1;
       let shadowScale = 1;
@@ -2163,7 +2271,7 @@
         shadowScale = 1 - breath * 0.02;
       } else if (f.state === 'move') {
         const step = Math.abs(Math.sin(this.elapsedMs * 0.015 + f.phaseOffset));
-        targetY = FLOOR_Y - step * 8;
+        targetY = baseFloorY - step * 8;
         targetAngle = f.moveDir * 2.2;
         shadowScale = 1 - step * 0.1;
       } else if (f.state === 'attack') {
@@ -2651,15 +2759,13 @@
   });
 
   btnStart.addEventListener('click', () => {
+    renderCharacterSelectGrid();
     characterModal.classList.remove('hidden');
   });
 
   btnCloseCharacter.addEventListener('click', () => {
-    characterModal.classList.add('hidden');
+    characterModal.classList.remove('hidden');
   });
-
-  cardCharBoy.addEventListener('click', () => setSelectedCharacter('boy', true));
-  cardCharGirl.addEventListener('click', () => setSelectedCharacter('girl', true));
 
   btnCharConfirm.addEventListener('click', () => {
     characterModal.classList.add('hidden');
@@ -3113,16 +3219,241 @@
     });
   }
 
+  // ===== ADMIN CHARACTERS TAB =====
+  let editingCharId = null;
+  let pendingCharPoses = {};
+
+  function resetCharForm() {
+    editingCharId = null;
+    pendingCharPoses = {};
+    charFormTitle.textContent = 'Add New Character';
+    inputCharName.value = '';
+    inputCharScale.value = '1';
+    inputCharFoot.value = '0';
+    btnCancelCharEdit.classList.add('hidden');
+    renderCharPosePickers();
+  }
+
+  function renderCharPosePickers(existingChar = null) {
+    charPosePickersEl.innerHTML = '';
+    const poses = ['idle', 'punch', 'kick', 'block', 'win'];
+    poses.forEach((pose) => {
+      const box = document.createElement('div');
+      box.className = 'pose-picker';
+
+      const img = document.createElement('img');
+      const pending = pendingCharPoses[pose];
+      const existing = existingChar && existingChar.poses && existingChar.poses[pose];
+      img.src = (pending && pending.dataUrl) || (existing && existing.url) || 'assets/boy_idle.png';
+      img.alt = pose;
+
+      const lbl = document.createElement('span');
+      lbl.textContent = pose.toUpperCase();
+
+      const fileLabel = document.createElement('label');
+      fileLabel.className = 'mini-btn';
+      fileLabel.textContent = pending || existing ? 'Replace' : 'Choose';
+
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.hidden = true;
+      input.addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file || !window.onlineManager) return;
+        adminStatus.textContent = `Processing ${pose} image...`;
+        try {
+          const processed = await window.onlineManager.processCharacterImage(file);
+          pendingCharPoses[pose] = processed;
+          img.src = processed.dataUrl;
+          fileLabel.textContent = 'Ready';
+          adminStatus.textContent = `Processed ${pose} (${Math.round(processed.bytes.length / 1024)} KB WebP).`;
+        } catch (err) {
+          adminStatus.textContent = err.message || 'Image processing failed.';
+        }
+      });
+
+      fileLabel.appendChild(input);
+      box.appendChild(lbl);
+      box.appendChild(img);
+      box.appendChild(fileLabel);
+      charPosePickersEl.appendChild(box);
+    });
+  }
+
+  function renderAdminCharacters() {
+    if (!window.onlineManager) return;
+    adminCharsList.innerHTML = '';
+    const chars = Object.values(window.onlineManager.charactersMap || {});
+    chars.forEach((ch) => {
+      const row = document.createElement('div');
+      row.className = 'admin-row';
+
+      const info = document.createElement('div');
+      info.className = 'admin-row-info';
+
+      const thumb = document.createElement('img');
+      thumb.className = 'char-thumb';
+      thumb.src = (ch.poses && ch.poses.idle && ch.poses.idle.url) || 'assets/boy_idle.png';
+      thumb.alt = ch.name;
+
+      const nameEl = document.createElement('strong');
+      nameEl.textContent = ch.name;
+
+      const badge = document.createElement('span');
+      badge.className = `id-pill ${ch.enabled === false ? 'banned-pill' : ''}`;
+      badge.textContent = ch.enabled === false ? 'Disabled' : 'Enabled';
+
+      const metaEl = document.createElement('span');
+      metaEl.className = 'record-pill';
+      metaEl.textContent = `Size ${Number(ch.scale || 1).toFixed(2)}x • Foot ${ch.footOffset || 0}`;
+
+      info.appendChild(thumb);
+      info.appendChild(nameEl);
+      info.appendChild(badge);
+      info.appendChild(metaEl);
+
+      const actions = document.createElement('div');
+      actions.className = 'admin-row-actions';
+
+      const editBtn = document.createElement('button');
+      editBtn.className = 'mini-btn';
+      editBtn.textContent = 'Edit';
+      editBtn.addEventListener('click', () => {
+        editingCharId = ch.id;
+        pendingCharPoses = {};
+        charFormTitle.textContent = `Edit ${ch.name}`;
+        inputCharName.value = ch.name;
+        inputCharScale.value = String(ch.scale || 1.0);
+        inputCharFoot.value = String(ch.footOffset || 0);
+        btnCancelCharEdit.classList.remove('hidden');
+        renderCharPosePickers(ch);
+      });
+
+      const toggleBtn = document.createElement('button');
+      toggleBtn.className = `mini-btn ${ch.enabled === false ? 'go' : ''}`;
+      toggleBtn.textContent = ch.enabled === false ? 'Enable' : 'Disable';
+      toggleBtn.addEventListener('click', async () => {
+        try {
+          await window.onlineManager.adminSaveCharacter(ch.id, {
+            name: ch.name,
+            enabled: ch.enabled === false,
+            scale: ch.scale || 1.0,
+            footOffset: ch.footOffset || 0
+          }, {});
+          renderAdminCharacters();
+          renderCharacterSelectGrid();
+          renderLobbyCharButtons();
+          adminStatus.textContent = `${ch.enabled === false ? 'Enabled' : 'Disabled'} ${ch.name}.`;
+        } catch (err) {
+          adminStatus.textContent = err.message || 'Failed to update character.';
+        }
+      });
+
+      actions.appendChild(editBtn);
+      actions.appendChild(toggleBtn);
+
+      if (!ch.builtIn) {
+        const delBtn = document.createElement('button');
+        delBtn.className = 'mini-btn';
+        delBtn.textContent = 'Delete';
+        delBtn.addEventListener('click', () => {
+          openConfirmDialog({
+            title: 'Delete Character',
+            message: `Permanently delete custom character "${ch.name}"?`,
+            onConfirm: async () => {
+              try {
+                await window.onlineManager.adminDeleteCharacter(ch.id);
+                renderAdminCharacters();
+                renderCharacterSelectGrid();
+                renderLobbyCharButtons();
+                adminStatus.textContent = `Deleted character "${ch.name}".`;
+              } catch (err) {
+                adminStatus.textContent = err.message || 'Failed to delete character.';
+              }
+            }
+          });
+        });
+        actions.appendChild(delBtn);
+      }
+
+      row.appendChild(info);
+      row.appendChild(actions);
+      adminCharsList.appendChild(row);
+    });
+  }
+
+  btnSaveChar.addEventListener('click', async () => {
+    if (!window.onlineManager) return;
+    const name = (inputCharName.value || '').trim();
+    if (name.length < 2 || name.length > 20) {
+      adminStatus.textContent = 'Character name must be 2 to 20 characters.';
+      return;
+    }
+
+    const isNew = !editingCharId;
+    if (isNew) {
+      const missing = ['idle', 'punch', 'kick', 'block', 'win'].filter((p) => !pendingCharPoses[p]);
+      if (missing.length > 0) {
+        adminStatus.textContent = `Please choose all 5 pose images (missing: ${missing.join(', ')}).`;
+        return;
+      }
+    }
+
+    const charId = editingCharId || `${name.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 14) || 'char'}_${Date.now().toString(36).slice(-4)}`;
+    const existing = window.onlineManager.charactersMap[charId];
+    adminStatus.textContent = 'Saving character...';
+    try {
+      await window.onlineManager.adminSaveCharacter(
+        charId,
+        {
+          name,
+          enabled: existing ? existing.enabled !== false : true,
+          scale: Number(inputCharScale.value),
+          footOffset: Number(inputCharFoot.value)
+        },
+        pendingCharPoses
+      );
+      resetCharForm();
+      renderAdminCharacters();
+      renderCharacterSelectGrid();
+      renderLobbyCharButtons();
+      adminStatus.textContent = `Saved character "${name}"!`;
+    } catch (err) {
+      adminStatus.textContent = err.message || 'Failed to save character.';
+    }
+  });
+
+  btnCancelCharEdit.addEventListener('click', resetCharForm);
+
+  btnAdminDeleteInactive.addEventListener('click', () => {
+    openConfirmDialog({
+      title: 'Delete Inactive Rooms',
+      message: 'Delete all inactive rooms (waiting/ended)? Active playing rooms will NOT be deleted.',
+      onConfirm: async () => {
+        try {
+          const count = await window.onlineManager.adminDeleteInactiveRooms();
+          adminStatus.textContent = `Deleted ${count} inactive room(s).`;
+          await refreshAdminData();
+        } catch (err) {
+          adminStatus.textContent = err.message || 'Failed to delete inactive rooms.';
+        }
+      }
+    });
+  });
+
   async function refreshAdminData() {
     if (!window.onlineManager) return;
     adminStatus.textContent = 'Loading...';
     try {
       const [players, rooms] = await Promise.all([
         window.onlineManager.adminListPlayers(),
-        window.onlineManager.adminListRooms()
+        window.onlineManager.adminListRooms(),
+        window.onlineManager.loadCharacters()
       ]);
       cachedAdminPlayers = players.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
       renderAdminPlayers();
+      renderAdminCharacters();
       renderAdminRooms(rooms);
       adminStatus.textContent = `Loaded ${players.length} players and ${rooms.length} rooms.`;
     } catch (err) {
@@ -3133,6 +3464,7 @@
   function openAdminPanel() {
     adminStatus.textContent = '';
     inputAdminSearch.value = '';
+    resetCharForm();
     tabAdminPlayers.click();
     adminModal.classList.remove('hidden');
     refreshAdminData();
@@ -3142,19 +3474,18 @@
     adminModal.classList.add('hidden');
   });
 
-  tabAdminPlayers.addEventListener('click', () => {
-    tabAdminPlayers.classList.add('active');
-    tabAdminRooms.classList.remove('active');
-    panelAdminPlayers.classList.remove('hidden');
-    panelAdminRooms.classList.add('hidden');
-  });
+  function switchAdminTab(tab) {
+    tabAdminPlayers.classList.toggle('active', tab === 'players');
+    tabAdminChars.classList.toggle('active', tab === 'chars');
+    tabAdminRooms.classList.toggle('active', tab === 'rooms');
+    panelAdminPlayers.classList.toggle('hidden', tab !== 'players');
+    panelAdminChars.classList.toggle('hidden', tab !== 'chars');
+    panelAdminRooms.classList.toggle('hidden', tab !== 'rooms');
+  }
 
-  tabAdminRooms.addEventListener('click', () => {
-    tabAdminRooms.classList.add('active');
-    tabAdminPlayers.classList.remove('active');
-    panelAdminRooms.classList.remove('hidden');
-    panelAdminPlayers.classList.add('hidden');
-  });
+  tabAdminPlayers.addEventListener('click', () => switchAdminTab('players'));
+  tabAdminChars.addEventListener('click', () => switchAdminTab('chars'));
+  tabAdminRooms.addEventListener('click', () => switchAdminTab('rooms'));
 
   btnAdminRefresh.addEventListener('click', refreshAdminData);
   inputAdminSearch.addEventListener('input', renderAdminPlayers);
@@ -3190,11 +3521,14 @@
     await window.onlineManager.clearMatchInvite(inv.fromUid);
   });
 
-  // Boot Profile on Load
+  // Boot Profile & Characters on Load
   window.addEventListener('DOMContentLoaded', async () => {
     if (!window.onlineManager) return;
     window.onlineManager.onProfileChange = refreshProfileUI;
     window.onlineManager.onSocialChange = renderSocialUI;
+    await window.onlineManager.loadCharacters();
+    renderCharacterSelectGrid();
+    renderLobbyCharButtons();
     const profile = await window.onlineManager.loadProfile();
     if (!profile) {
       onboardingModal.classList.remove('hidden');

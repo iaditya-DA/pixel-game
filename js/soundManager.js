@@ -15,8 +15,13 @@ class SoundManager {
     };
 
     this.storagePrefix = 'ringRumble_sound_';
-    this.customSounds = {};
-    this.buffers = {};
+    this.muteStorageKey = 'ringRumble_muteOpponentSounds';
+    this.customSounds = {}; // key -> dataUrl (WAV)
+    this.customBuffers = {}; // key -> decoded AudioBuffer
+    this.opponentBuffers = {}; // key -> decoded AudioBuffer
+    this.pendingWav = {}; // key -> { bytes: Uint8Array, dataUrl: string, buffer: AudioBuffer }
+
+    this.buffers = {}; // default MP3 AudioBuffers
     this.loadingPromise = null;
     this.audioCtx = null;
 
@@ -28,6 +33,7 @@ class SoundManager {
     this.recordingKey = null;
     this.recordTimer = null;
 
+    this.muteOpponentSounds = this.loadMuteSetting();
     this.loadFromStorage();
   }
 
@@ -40,6 +46,21 @@ class SoundManager {
       this.audioCtx.resume().catch(() => {});
     }
     return this.audioCtx;
+  }
+
+  loadMuteSetting() {
+    try {
+      return localStorage.getItem(this.muteStorageKey) === 'true';
+    } catch (e) {
+      return false;
+    }
+  }
+
+  setMuteOpponentSounds(muted) {
+    this.muteOpponentSounds = Boolean(muted);
+    try {
+      localStorage.setItem(this.muteStorageKey, String(this.muteOpponentSounds));
+    } catch (e) {}
   }
 
   async preloadAssets() {
@@ -55,20 +76,17 @@ class SoundManager {
           const arr = await res.arrayBuffer();
           const decoded = await ctx.decodeAudioData(arr);
           this.buffers[key] = this.trimSilence(ctx, decoded);
-        } catch (e) {
-          // Fallback to synth/HTMLAudio if decode fails
-        }
+        } catch (e) {}
       })
     );
     return this.loadingPromise;
   }
 
-  // Trim leading and trailing silence from an AudioBuffer
   trimSilence(ctx, buffer, threshold = 0.015) {
     const numChannels = buffer.numberOfChannels;
     const length = buffer.length;
     const sampleRate = buffer.sampleRate;
-    const padSamples = Math.floor(sampleRate * 0.025); // 25ms gentle padding
+    const padSamples = Math.floor(sampleRate * 0.025);
 
     let start = length;
     let end = 0;
@@ -90,7 +108,6 @@ class SoundManager {
     }
 
     if (start >= end) return buffer;
-
     const trimmedStart = Math.max(0, start - padSamples);
     const trimmedEnd = Math.min(length, end + padSamples);
     const newLength = trimmedEnd - trimmedStart;
@@ -100,11 +117,74 @@ class SoundManager {
 
     const trimmed = ctx.createBuffer(numChannels, newLength, sampleRate);
     for (let ch = 0; ch < numChannels; ch++) {
-      const src = buffer.getChannelData(ch);
-      const dst = trimmed.getChannelData(ch);
-      dst.set(src.subarray(trimmedStart, trimmedEnd));
+      trimmed.getChannelData(ch).set(buffer.getChannelData(ch).subarray(trimmedStart, trimmedEnd));
     }
     return trimmed;
+  }
+
+  // Convert any AudioBuffer to mono 16 kHz 16-bit PCM WAV (max 3s) for Android & iPhone compatibility
+  async convertToMono16kWav(decodedBuffer) {
+    const targetRate = 16000;
+    const maxDuration = Math.min(3.0, decodedBuffer.duration);
+    const frameCount = Math.max(1, Math.floor(maxDuration * targetRate));
+    const offline = new OfflineAudioContext(1, frameCount, targetRate);
+
+    const src = offline.createBufferSource();
+    src.buffer = decodedBuffer;
+    src.connect(offline.destination);
+    src.start(0, 0, maxDuration);
+
+    const rendered = await offline.startRendering();
+    const samples = rendered.getChannelData(0);
+
+    const wavBuffer = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(wavBuffer);
+
+    const writeStr = (offset, str) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+    };
+
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + samples.length * 2, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // Mono
+    view.setUint32(24, targetRate, true);
+    view.setUint32(28, targetRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, samples.length * 2, true);
+
+    let offset = 44;
+    for (let i = 0; i < samples.length; i++) {
+      const s = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      offset += 2;
+    }
+
+    return {
+      bytes: new Uint8Array(wavBuffer),
+      buffer: rendered
+    };
+  }
+
+  bytesToDataUrl(bytes) {
+    let binary = '';
+    const chunkSize = 8192;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return `data:audio/wav;base64,${btoa(binary)}`;
+  }
+
+  async decodeBytesToBuffer(bytes) {
+    const ctx = this.ensureContext();
+    if (!ctx || !bytes || !bytes.length) return null;
+    const copy = bytes.slice().buffer;
+    return ctx.decodeAudioData(copy);
   }
 
   loadFromStorage() {
@@ -112,9 +192,7 @@ class SoundManager {
       try {
         const val = localStorage.getItem(this.storagePrefix + key);
         if (val) this.customSounds[key] = val;
-      } catch (e) {
-        // Ignore storage read errors
-      }
+      } catch (e) {}
     }
   }
 
@@ -122,22 +200,41 @@ class SoundManager {
     return Boolean(this.customSounds[key]);
   }
 
-  saveCustom(key, dataUrl) {
+  hasPending(key) {
+    return Boolean(this.pendingWav[key]);
+  }
+
+  saveLocalCustom(key, dataUrl, buffer = null) {
     try {
       localStorage.setItem(this.storagePrefix + key, dataUrl);
       this.customSounds[key] = dataUrl;
+      if (buffer) this.customBuffers[key] = buffer;
+      delete this.pendingWav[key];
       return { ok: true };
     } catch (e) {
-      return { ok: false, error: 'Audio file is too large for browser storage. Try a shorter clip.' };
+      return { ok: false, error: 'Audio clip is too large for browser storage.' };
     }
   }
 
-  resetSound(key) {
+  deleteCustom(key) {
     delete this.customSounds[key];
+    delete this.customBuffers[key];
+    delete this.pendingWav[key];
     try {
       localStorage.removeItem(this.storagePrefix + key);
+    } catch (e) {}
+  }
+
+  clearOpponentSounds() {
+    this.opponentBuffers = {};
+  }
+
+  async setOpponentSoundBytes(key, bytes) {
+    try {
+      const buf = await this.decodeBytesToBuffer(bytes);
+      if (buf) this.opponentBuffers[key] = buf;
     } catch (e) {
-      // Ignore
+      // Fall back to default sound if decode fails
     }
   }
 
@@ -147,37 +244,61 @@ class SoundManager {
       try {
         if (this.currentVoiceSource.stop) this.currentVoiceSource.stop();
         if (this.currentVoiceSource.pause) this.currentVoiceSource.pause();
-      } catch (e) {
-        // Ignore already-stopped source
-      }
+      } catch (e) {}
       this.currentVoiceSource = null;
     }
     this.currentVoicePriority = 0;
   }
 
-  // Play overlapping SFX (punch, move)
-  playSfx(key) {
-    if (this.customSounds[key]) {
-      this._playCustomAudio(key, false);
-      return;
-    }
+  _playBuffer(buf, vol = 0.9, onEnded = null) {
     const ctx = this.ensureContext();
-    const buf = this.buffers[key];
-    if (ctx && buf) {
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      const gain = ctx.createGain();
-      gain.gain.value = key === 'move' ? 0.55 : 0.85;
-      src.connect(gain);
-      gain.connect(ctx.destination);
-      src.start();
+    if (!ctx || !buf) {
+      if (onEnded) onEnded();
+      return null;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const gain = ctx.createGain();
+    gain.gain.value = vol;
+    src.connect(gain);
+    gain.connect(ctx.destination);
+    if (onEnded) src.onended = onEnded;
+    src.start();
+    return src;
+  }
+
+  // Play overlapping SFX (punch, move), optionally using opponent's custom sound
+  playSfx(key, isOpponent = false) {
+    if (isOpponent) {
+      if (!this.muteOpponentSounds && this.opponentBuffers[key]) {
+        this._playBuffer(this.opponentBuffers[key], 0.9);
+        return;
+      }
+      if (this.buffers[key]) {
+        this._playBuffer(this.buffers[key], key === 'move' ? 0.55 : 0.85);
+        return;
+      }
+      this._playFallbackFile(key);
       return;
     }
-    this._playFallbackFileOrSynth(key);
+
+    if (this.customBuffers[key]) {
+      this._playBuffer(this.customBuffers[key], 0.9);
+      return;
+    }
+    if (this.customSounds[key]) {
+      this._playCustomAudio(key, null);
+      return;
+    }
+    if (this.buffers[key]) {
+      this._playBuffer(this.buffers[key], key === 'move' ? 0.55 : 0.85);
+      return;
+    }
+    this._playFallbackFile(key);
   }
 
   // Play single-channel voice clip respecting priority: win/lose > low > half > combo > kick > hit
-  playVoice(key, onEnded) {
+  playVoice(key, onEnded = null, isOpponent = false) {
     const prio = this.voicePriority[key] || 1;
     if (this.currentVoiceSource && prio <= this.currentVoicePriority) {
       return false;
@@ -194,30 +315,30 @@ class SoundManager {
       if (onEnded) onEnded();
     };
 
-    if (this.customSounds[key]) {
-      const audio = this._playCustomAudio(key, true, finish);
-      if (audio) {
-        this.currentVoiceSource = audio;
+    if (isOpponent) {
+      const buf = (!this.muteOpponentSounds && this.opponentBuffers[key]) ? this.opponentBuffers[key] : this.buffers[key];
+      if (buf) {
+        this.currentVoiceSource = this._playBuffer(buf, 0.95, finish);
+        return true;
+      }
+    } else {
+      if (this.customBuffers[key]) {
+        this.currentVoiceSource = this._playBuffer(this.customBuffers[key], 0.95, finish);
+        return true;
+      }
+      if (this.customSounds[key]) {
+        const audio = this._playCustomAudio(key, finish);
+        if (audio) {
+          this.currentVoiceSource = audio;
+          return true;
+        }
+      }
+      if (this.buffers[key]) {
+        this.currentVoiceSource = this._playBuffer(this.buffers[key], 0.95, finish);
         return true;
       }
     }
 
-    const ctx = this.ensureContext();
-    const buf = this.buffers[key];
-    if (ctx && buf) {
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      const gain = ctx.createGain();
-      gain.gain.value = 0.95;
-      src.connect(gain);
-      gain.connect(ctx.destination);
-      src.onended = finish;
-      this.currentVoiceSource = src;
-      src.start();
-      return true;
-    }
-
-    // Fallback to HTMLAudio if buffer isn't decoded yet
     try {
       const audio = new Audio(`assets/${key}.mp3`);
       audio.volume = 0.95;
@@ -232,16 +353,23 @@ class SoundManager {
     }
   }
 
-  // Used by Sound Customizer Test button
+  playPreview(key) {
+    if (this.pendingWav[key] && this.pendingWav[key].buffer) {
+      this._playBuffer(this.pendingWav[key].buffer, 0.95);
+      return;
+    }
+    this.play(key);
+  }
+
   play(key) {
     if (key === 'punch' || key === 'move') {
-      this.playSfx(key);
+      this.playSfx(key, false);
     } else {
-      this.playVoice(key);
+      this.playVoice(key, null, false);
     }
   }
 
-  _playCustomAudio(key, trackAsVoice, onEnded) {
+  _playCustomAudio(key, onEnded) {
     try {
       const audio = new Audio(this.customSounds[key]);
       audio.volume = 0.9;
@@ -258,14 +386,12 @@ class SoundManager {
     }
   }
 
-  _playFallbackFileOrSynth(key) {
+  _playFallbackFile(key) {
     try {
       const audio = new Audio(`assets/${key}.mp3`);
       audio.volume = 0.85;
       audio.play().catch(() => {});
-    } catch (e) {
-      // Ignore
-    }
+    } catch (e) {}
   }
 
   async startRecording(key, onDone, onError) {
@@ -278,6 +404,7 @@ class SoundManager {
       return;
     }
     try {
+      const ctx = this.ensureContext();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const chunks = [];
       const recorder = new MediaRecorder(stream);
@@ -288,18 +415,25 @@ class SoundManager {
         if (e.data && e.data.size > 0) chunks.push(e.data);
       };
 
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
         clearTimeout(this.recordTimer);
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          const res = this.saveCustom(key, reader.result);
-          this.recordingKey = null;
-          if (res.ok) onDone();
-          else onError(res.error);
-        };
-        reader.readAsDataURL(blob);
+        this.recordingKey = null;
+        try {
+          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+          const arr = await blob.arrayBuffer();
+          const decoded = await ctx.decodeAudioData(arr);
+          const { bytes, buffer } = await this.convertToMono16kWav(decoded);
+          if (bytes.length > 153600) {
+            onError('Recorded audio exceeds 150 KB limit.');
+            return;
+          }
+          const dataUrl = this.bytesToDataUrl(bytes);
+          this.pendingWav[key] = { bytes, dataUrl, buffer };
+          onDone();
+        } catch (err) {
+          onError('Failed to process recorded audio.');
+        }
       };
 
       recorder.start();
@@ -307,7 +441,8 @@ class SoundManager {
         if (recorder.state === 'recording') recorder.stop();
       }, 3000);
     } catch (err) {
-      onError('Microphone permission denied or unavailable.');
+      this.recordingKey = null;
+      onError('Microphone permission denied. Please allow mic access in your browser.');
     }
   }
 
@@ -317,20 +452,23 @@ class SoundManager {
     }
   }
 
-  uploadFile(key, file, onDone, onError) {
+  async uploadFile(key, file, onDone, onError) {
     if (!file) return;
-    if (file.size > 1024 * 1024) {
-      onError('Please choose a short sound file under 1 MB.');
-      return;
+    try {
+      const ctx = this.ensureContext();
+      const arr = await file.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(arr);
+      const { bytes, buffer } = await this.convertToMono16kWav(decoded);
+      if (bytes.length > 153600) {
+        onError('Audio exceeds 150 KB limit.');
+        return;
+      }
+      const dataUrl = this.bytesToDataUrl(bytes);
+      this.pendingWav[key] = { bytes, dataUrl, buffer };
+      onDone();
+    } catch (err) {
+      onError('Could not decode that audio file.');
     }
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const res = this.saveCustom(key, reader.result);
-      if (res.ok) onDone();
-      else onError(res.error);
-    };
-    reader.onerror = () => onError('Failed to read audio file.');
-    reader.readAsDataURL(file);
   }
 }
 

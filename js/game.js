@@ -1,4 +1,4 @@
-﻿(() => {
+(() => {
   const GAME_WIDTH = 1280;
   const GAME_HEIGHT = 720;
   const FLOOR_Y = 635;
@@ -138,6 +138,14 @@
   const btnCloseSounds = document.getElementById('btn-close-sounds');
   const soundRows = document.getElementById('sound-rows');
   const soundStatus = document.getElementById('sound-status');
+  const chkMuteOpponent = document.getElementById('chk-mute-opponent');
+
+  if (chkMuteOpponent && window.soundManager) {
+    chkMuteOpponent.checked = window.soundManager.muteOpponentSounds;
+    chkMuteOpponent.addEventListener('change', () => {
+      window.soundManager.setMuteOpponentSounds(chkMuteOpponent.checked);
+    });
+  }
 
   const btnCloseControls = document.getElementById('btn-close-controls');
   const tabLaptop = document.getElementById('tab-laptop');
@@ -334,9 +342,23 @@
   window.addEventListener('orientationchange', () => setTimeout(checkOrientation, 120));
   checkOrientation();
 
+  let preloadedOpponentUid = null;
+  let preloadOpponentPromise = null;
+
+  function ensureOpponentSoundsPreloaded(data) {
+    if (!window.onlineManager || !data) return;
+    const oppUid = window.onlineManager.getOpponentUid();
+    if (!oppUid || oppUid === preloadedOpponentUid) return;
+    preloadedOpponentUid = oppUid;
+    preloadOpponentPromise = window.onlineManager.preloadOpponentSounds(oppUid);
+  }
+
   async function leaveOnlineLobby() {
     onlineRole = null;
     latestRoomData = null;
+    preloadedOpponentUid = null;
+    preloadOpponentPromise = null;
+    if (window.soundManager) window.soundManager.clearOpponentSounds();
     roomCodeBox.classList.add('hidden');
     lobbyPlayersEl.classList.add('hidden');
     onlineCharReadyEl.classList.add('hidden');
@@ -409,14 +431,19 @@
     }
 
     updateLobbyNamesUI(data);
+    ensureOpponentSoundsPreloaded(data);
 
     if (onlineRole === 'host') {
       if (data.status === 'waiting' && data.guestUid && data.guestName && data.guestConnected) {
         clearDisconnectGrace();
         if (data.hostReady && data.guestReady) {
-          onlineStatus.textContent = 'Both players ready! Starting match...';
-          window.onlineManager.setRoomStatus('playing');
-          startOrRestartGame();
+          onlineStatus.textContent = 'Both players ready! Loading sounds...';
+          Promise.resolve(preloadOpponentPromise).then(() => {
+            if (onlineRole === 'host' && latestRoomData && latestRoomData.status === 'waiting') {
+              window.onlineManager.setRoomStatus('playing');
+              startOrRestartGame();
+            }
+          });
         } else {
           onlineStatus.textContent = `${data.guestName} joined! Pick your fighter and press READY.`;
         }
@@ -566,6 +593,7 @@
   });
 
   btnOnlineReady.addEventListener('click', () => {
+    if (window.soundManager) window.soundManager.ensureContext();
     if (!window.onlineManager || !latestRoomData) return;
     const cur = onlineRole === 'host' ? Boolean(latestRoomData.hostReady) : Boolean(latestRoomData.guestReady);
     window.onlineManager.setRoomReady(!cur);
@@ -768,40 +796,42 @@
       row.className = 'sound-row';
 
       const isCustom = window.soundManager.hasCustom(key);
+      const isPending = window.soundManager.hasPending(key);
       const isRec = window.soundManager.recordingKey === key;
 
       row.innerHTML = `
         <div class="sound-label">
           <span>${labels[key]}</span>
-          <span class="sound-badge ${isCustom ? 'custom' : ''}">${isCustom ? 'Custom' : 'Default'}</span>
+          <span class="sound-badge ${isCustom ? 'custom' : ''}">${isPending ? 'Unsaved' : (isCustom ? 'Custom' : 'Default')}</span>
         </div>
         <div class="sound-btns">
-          <button class="mini-btn js-test">&#9654; Test</button>
-          <button class="mini-btn js-rec ${isRec ? 'recording' : ''}">${isRec ? '&#9632; Stop' : '&#9679; Record'}</button>
+          <button class="mini-btn js-test">&#9654; Preview</button>
+          <button class="mini-btn js-rec ${isRec ? 'recording' : ''}">${isRec ? '&#9632; Stop' : (isPending || isCustom ? '&#9679; Re-record' : '&#9679; Record')}</button>
+          <button class="mini-btn go js-save ${isPending ? '' : 'hidden'}">Save</button>
           <label class="mini-btn">
             &#8593; Upload
             <input type="file" accept="audio/*" hidden class="js-upload" />
           </label>
-          <button class="mini-btn js-reset">&#8634; Reset</button>
+          <button class="mini-btn js-reset ${isCustom || isPending ? '' : 'hidden'}">Delete</button>
         </div>
       `;
 
       row.querySelector('.js-test').addEventListener('click', () => {
         window.soundManager.ensureContext();
-        window.soundManager.play(key);
+        window.soundManager.playPreview(key);
       });
 
       row.querySelector('.js-rec').addEventListener('click', () => {
         if (window.soundManager.recordingKey === key) {
           window.soundManager.stopRecording();
-          soundStatus.textContent = 'Saving recording...';
+          soundStatus.textContent = 'Processing recording...';
           return;
         }
         soundStatus.textContent = `Recording "${labels[key]}" (max 3s)...`;
         window.soundManager.startRecording(
           key,
           () => {
-            soundStatus.textContent = `Saved custom "${labels[key]}" sound!`;
+            soundStatus.textContent = `Ready! Click Preview or Save for "${labels[key]}".`;
             renderSoundRows();
           },
           (err) => {
@@ -812,14 +842,35 @@
         renderSoundRows();
       });
 
+      row.querySelector('.js-save').addEventListener('click', async () => {
+        const pending = window.soundManager.pendingWav[key];
+        if (!pending) return;
+        soundStatus.textContent = `Saving "${labels[key]}"...`;
+        const localRes = window.soundManager.saveLocalCustom(key, pending.dataUrl, pending.buffer);
+        if (!localRes.ok) {
+          soundStatus.textContent = localRes.error;
+          return;
+        }
+        try {
+          if (window.onlineManager) {
+            await window.onlineManager.saveCustomSound(key, pending.bytes);
+          }
+          soundStatus.textContent = `Saved "${labels[key]}"!`;
+        } catch (err) {
+          soundStatus.textContent = err.message || `Saved locally (cloud sync failed).`;
+        }
+        renderSoundRows();
+      });
+
       row.querySelector('.js-upload').addEventListener('change', (e) => {
         const file = e.target.files[0];
         if (!file) return;
+        soundStatus.textContent = `Converting "${labels[key]}"...`;
         window.soundManager.uploadFile(
           key,
           file,
           () => {
-            soundStatus.textContent = `Uploaded custom "${labels[key]}" sound!`;
+            soundStatus.textContent = `Ready! Click Preview or Save for "${labels[key]}".`;
             renderSoundRows();
           },
           (err) => {
@@ -828,9 +879,14 @@
         );
       });
 
-      row.querySelector('.js-reset').addEventListener('click', () => {
-        window.soundManager.resetSound(key);
-        soundStatus.textContent = `Reset "${labels[key]}" to default.`;
+      row.querySelector('.js-reset').addEventListener('click', async () => {
+        window.soundManager.deleteCustom(key);
+        try {
+          if (window.onlineManager) {
+            await window.onlineManager.deleteCustomSound(key);
+          }
+        } catch (e) {}
+        soundStatus.textContent = `Deleted custom "${labels[key]}" sound.`;
         renderSoundRows();
       });
 
@@ -1558,6 +1614,11 @@
       resultActions.classList.remove('hidden');
     }
 
+    isOpponentId(fighterId) {
+      if (this.mode !== 'online') return false;
+      return this.onlineRole === 'host' ? fighterId === 'p2' : fighterId === 'p1';
+    }
+
     onOnlineMeta(data) {
       if (!data) return;
       if (data.hostName && this.p1Name !== data.hostName) {
@@ -1625,16 +1686,16 @@
         this.lastProcessedEventSeq = s.es;
         const ev = s.ev;
         if (ev.type === 'move' && ev.who !== 'p2') {
-          window.soundManager.playSfx('move');
+          window.soundManager.playSfx('move', false);
         } else if (ev.type === 'punch' && ev.who !== 'p2') {
-          window.soundManager.playSfx('punch');
+          window.soundManager.playSfx('punch', this.isOpponentId(ev.who));
         } else if (ev.type === 'kick' && ev.who !== 'p2') {
-          window.soundManager.playVoice('kick');
+          window.soundManager.playVoice('kick', null, this.isOpponentId(ev.who));
         } else if (ev.type === 'hit') {
           this.cameras.main.shake(ev.blocked ? 80 : 170, ev.blocked ? 0.004 : 0.012);
           this.spawnImpactBurst(ev.x, ev.y, ev.blocked);
           this.spawnComicText(ev.x, ev.y - 40, ev.blocked);
-          if (ev.voice) window.soundManager.playVoice(ev.voice);
+          if (ev.voice) window.soundManager.playVoice(ev.voice, null, this.isOpponentId(ev.who));
         }
       }
 
@@ -1997,12 +2058,12 @@
           f.attackPhase = 'active';
           this.applyPose(f, `${f.prefix}_${f.attackType}`);
           if (f.attackType === 'punch') {
-            window.soundManager.playSfx('punch');
+            window.soundManager.playSfx('punch', this.isOpponentId(f.id));
             if (!isGuestPrediction && this.mode === 'online' && this.onlineRole === 'host') {
               this.pushHostState({ type: 'punch', who: f.id });
             }
           } else {
-            window.soundManager.playVoice('kick');
+            window.soundManager.playVoice('kick', null, this.isOpponentId(f.id));
             if (!isGuestPrediction && this.mode === 'online' && this.onlineRole === 'host') {
               this.pushHostState({ type: 'kick', who: f.id });
             }
@@ -2153,15 +2214,16 @@
         } else {
           voiceKey = 'hit';
         }
-        window.soundManager.playVoice(voiceKey);
+        window.soundManager.playVoice(voiceKey, null, this.isOpponentId(attacker.id));
       } else if (blocked && defender.hp > 0) {
         voiceKey = 'hit';
-        window.soundManager.playVoice('hit');
+        window.soundManager.playVoice('hit', null, this.isOpponentId(attacker.id));
       }
 
       if (this.mode === 'online' && this.onlineRole === 'host') {
         this.pushHostState({
           type: 'hit',
+          who: attacker.id,
           x: Math.round(hitX),
           y: Math.round(hitY),
           blocked,
@@ -2296,7 +2358,7 @@
 
         window.soundManager.playVoice('lose', () => {
           if (this.sceneActiveToken === token) {
-            window.soundManager.playVoice('win');
+            window.soundManager.playVoice('win', null, this.isOpponentId(winnerId));
           }
         });
 

@@ -19,6 +19,16 @@ import {
   remove
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-database.js';
 
+import {
+  getFirestore,
+  doc,
+  getDoc,
+  setDoc,
+  deleteDoc,
+  Bytes,
+  serverTimestamp
+} from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js';
+
 const firebaseConfig = {
   apiKey: "AIzaSyCuvFwPU_uHtD_L92_lIWLJmbpiLcPtHoA",
   authDomain: "pixel-game-ebfa0.firebaseapp.com",
@@ -32,6 +42,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getDatabase(app);
+const firestore = getFirestore(app);
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -410,6 +421,63 @@ class OnlineManager {
     await remove(ref(db, `matchInvites/${uid}/${fromUid}`));
   }
 
+  // ===== FIRESTORE CUSTOM SOUNDS =====
+
+  async saveCustomSound(slot, wavBytes) {
+    const uid = await this.ensureAuth();
+    if (!['punch', 'kick', 'hit', 'win'].includes(slot)) {
+      throw new Error('Invalid sound slot.');
+    }
+    if (!wavBytes || wavBytes.length > 153600) {
+      throw new Error('Sound must be 150 KB or smaller.');
+    }
+    await setDoc(doc(firestore, 'users', uid, 'sounds', slot), {
+      uid,
+      audio: Bytes.fromUint8Array(wavBytes),
+      updatedAt: serverTimestamp()
+    });
+  }
+
+  async deleteCustomSound(slot) {
+    const uid = await this.ensureAuth();
+    await deleteDoc(doc(firestore, 'users', uid, 'sounds', slot));
+  }
+
+  async preloadOpponentSounds(opponentUid) {
+    if (!opponentUid || !window.soundManager) return;
+    window.soundManager.clearOpponentSounds();
+    const slots = ['punch', 'kick', 'hit', 'win'];
+
+    const downloadAll = Promise.all(
+      slots.map(async (slot) => {
+        try {
+          const snap = await getDoc(doc(firestore, 'users', opponentUid, 'sounds', slot));
+          if (snap.exists()) {
+            const data = snap.data();
+            if (data && data.audio && typeof data.audio.toUint8Array === 'function') {
+              await window.soundManager.setOpponentSoundBytes(slot, data.audio.toUint8Array());
+            }
+          }
+        } catch (e) {
+          // Missing or failed sound falls back to default
+        }
+      })
+    );
+
+    // Never block the match for more than 5 seconds
+    await Promise.race([
+      downloadAll,
+      new Promise((resolve) => setTimeout(resolve, 5000))
+    ]);
+  }
+
+  getOpponentUid() {
+    if (!this.metaCache) return null;
+    if (this.role === 'host') return this.metaCache.guestUid || null;
+    if (this.role === 'guest') return this.metaCache.hostUid || null;
+    return null;
+  }
+
   // ===== ROOM & MATCH SYNC =====
 
   getListenerCount() {
@@ -488,6 +556,7 @@ class OnlineManager {
   _attachRoomChildListeners(code) {
     const fields = [
       'status',
+      'hostUid',
       'hostName',
       'guestName',
       'hostChar',
@@ -626,6 +695,7 @@ class OnlineManager {
     this.matchId = existing.matchId || 1;
     this.metaCache = {
       status: existing.status,
+      hostUid: existing.hostUid,
       hostName: existing.hostName,
       hostChar: existing.hostChar || 'boy',
       hostReady: Boolean(existing.hostReady),

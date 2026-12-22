@@ -1,4 +1,4 @@
-(() => {
+﻿(() => {
   const GAME_WIDTH = 1280;
   const GAME_HEIGHT = 720;
   const FLOOR_Y = 635;
@@ -7,6 +7,7 @@
   const MIN_SEPARATION = 125;
   const ROUND_SECONDS = 60;
   const NAME_STORAGE_KEY = 'ringRumble_playerName';
+  const CHAR_STORAGE_KEY = 'ringRumble_character';
 
   const isTouchDevice = () =>
     'ontouchstart' in window || (navigator.maxTouchPoints && navigator.maxTouchPoints > 0);
@@ -38,10 +39,13 @@
   };
 
   let selectedMode = '1p';
+  let selectedCharacter = 'boy';
   let onlineRole = null;
   let latestRoomData = null;
   let onlineHostName = 'Host';
   let onlineGuestName = 'Friend';
+  let onlineHostChar = 'boy';
+  let onlineGuestChar = 'girl';
   let activeSceneRef = null;
   let phaserGame = null;
   let firstGestureHandled = false;
@@ -71,7 +75,60 @@
   const lobbyPlayersEl = document.getElementById('lobby-players');
   const lobbyHostNameEl = document.getElementById('lobby-host-name');
   const lobbyGuestNameEl = document.getElementById('lobby-guest-name');
+  const lobbyHostCharEl = document.getElementById('lobby-host-char');
+  const lobbyGuestCharEl = document.getElementById('lobby-guest-char');
+  const onlineCharReadyEl = document.getElementById('online-char-ready');
+  const btnLobbyBoy = document.getElementById('btn-lobby-boy');
+  const btnLobbyGirl = document.getElementById('btn-lobby-girl');
+  const btnOnlineReady = document.getElementById('btn-online-ready');
   const btnLeaveRoom = document.getElementById('btn-leave-room');
+
+  // Profile, Onboarding, Character Select, Friends & Invites DOM
+  const hudProfileName = document.getElementById('hud-profile-name');
+  const hudProfileId = document.getElementById('hud-profile-id');
+  const hudProfileRecord = document.getElementById('hud-profile-record');
+  const btnOpenProfile = document.getElementById('btn-open-profile');
+  const btnOpenFriends = document.getElementById('btn-open-friends');
+  const friendsBadge = document.getElementById('friends-badge');
+
+  const onboardingModal = document.getElementById('onboarding-modal');
+  const inputOnboardName = document.getElementById('input-onboard-name');
+  const btnOnboardSave = document.getElementById('btn-onboard-save');
+  const btnOnboardGoogle = document.getElementById('btn-onboard-google');
+  const onboardStatus = document.getElementById('onboard-status');
+
+  const profileModal = document.getElementById('profile-modal');
+  const btnCloseProfile = document.getElementById('btn-close-profile');
+  const profileIdVal = document.getElementById('profile-id-val');
+  const btnCopyId = document.getElementById('btn-copy-id');
+  const inputProfileRename = document.getElementById('input-profile-rename');
+  const btnSaveRename = document.getElementById('btn-save-rename');
+  const profileCharVal = document.getElementById('profile-char-val');
+  const profileStatsVal = document.getElementById('profile-stats-val');
+  const btnProfileGoogle = document.getElementById('btn-profile-google');
+  const profileStatus = document.getElementById('profile-status');
+
+  const characterModal = document.getElementById('character-modal');
+  const btnCloseCharacter = document.getElementById('btn-close-character');
+  const cardCharBoy = document.getElementById('card-char-boy');
+  const cardCharGirl = document.getElementById('card-char-girl');
+  const imgCharBoy = document.getElementById('img-char-boy');
+  const imgCharGirl = document.getElementById('img-char-girl');
+  const btnCharConfirm = document.getElementById('btn-char-confirm');
+
+  const friendsModal = document.getElementById('friends-modal');
+  const btnCloseFriends = document.getElementById('btn-close-friends');
+  const inputFriendId = document.getElementById('input-friend-id');
+  const btnAddFriend = document.getElementById('btn-add-friend');
+  const friendsStatus = document.getElementById('friends-status');
+  const friendRequestsSection = document.getElementById('friend-requests-section');
+  const friendRequestsList = document.getElementById('friend-requests-list');
+  const friendsList = document.getElementById('friends-list');
+
+  const inviteBanner = document.getElementById('invite-banner');
+  const inviteMessage = document.getElementById('invite-message');
+  const btnInviteAccept = document.getElementById('btn-invite-accept');
+  const btnInviteDecline = document.getElementById('btn-invite-decline');
   const onlineStatus = document.getElementById('online-status');
   const p1ControlsSummary = document.getElementById('p1-controls-summary');
   const p2ControlsCol = document.getElementById('p2-controls-col');
@@ -99,17 +156,62 @@
   const btnEditorDone = document.getElementById('btn-editor-done');
 
   try {
-    const savedName = localStorage.getItem(NAME_STORAGE_KEY);
-    if (savedName) inputPlayerName.value = savedName;
-  } catch (e) {
-    // Ignore storage errors
+    const savedChar = localStorage.getItem(CHAR_STORAGE_KEY);
+    if (savedChar === 'boy' || savedChar === 'girl') selectedCharacter = savedChar;
+  } catch (e) {}
+
+  function setSelectedCharacter(char, persistToCloud = true) {
+    selectedCharacter = char === 'girl' ? 'girl' : 'boy';
+    try {
+      localStorage.setItem(CHAR_STORAGE_KEY, selectedCharacter);
+    } catch (e) {}
+
+    cardCharBoy.classList.toggle('selected', selectedCharacter === 'boy');
+    cardCharGirl.classList.toggle('selected', selectedCharacter === 'girl');
+    imgCharBoy.src = selectedCharacter === 'boy' ? 'assets/boy_win.png' : 'assets/boy_idle.png';
+    imgCharGirl.src = selectedCharacter === 'girl' ? 'assets/girl_win.png' : 'assets/girl_idle.png';
+
+    btnLobbyBoy.classList.toggle('go', selectedCharacter === 'boy');
+    btnLobbyGirl.classList.toggle('go', selectedCharacter === 'girl');
+
+    if (persistToCloud && window.onlineManager && window.onlineManager.profile) {
+      window.onlineManager.saveSelectedCharacter(selectedCharacter);
+    }
+  }
+  setSelectedCharacter(selectedCharacter, false);
+
+  function getPlayerDisplayName() {
+    if (window.onlineManager && window.onlineManager.profile && window.onlineManager.profile.name) {
+      return window.onlineManager.profile.name;
+    }
+    try {
+      return localStorage.getItem(NAME_STORAGE_KEY) || 'Player';
+    } catch (e) {
+      return 'Player';
+    }
   }
 
-  function savePlayerName(name) {
-    try {
-      localStorage.setItem(NAME_STORAGE_KEY, name);
-    } catch (e) {
-      // Ignore storage errors
+  function refreshProfileUI(profile) {
+    if (!profile) return;
+    hudProfileName.textContent = profile.name;
+    hudProfileId.textContent = profile.playerId;
+    hudProfileRecord.textContent = `${profile.wins || 0}W - ${profile.losses || 0}L`;
+
+    profileIdVal.textContent = profile.playerId;
+    inputProfileRename.value = profile.name;
+    profileCharVal.textContent = profile.character === 'girl' ? 'Girl' : 'Boy';
+    profileStatsVal.textContent = `${profile.wins || 0} Wins - ${profile.losses || 0} Losses`;
+
+    if (profile.character === 'boy' || profile.character === 'girl') {
+      setSelectedCharacter(profile.character, false);
+    }
+
+    if (window.onlineManager && window.onlineManager.isGoogleLinked) {
+      btnProfileGoogle.textContent = 'Google Account Linked';
+      btnProfileGoogle.disabled = true;
+    } else {
+      btnProfileGoogle.textContent = 'Sign in with Google';
+      btnProfileGoogle.disabled = false;
     }
   }
 
@@ -237,7 +339,10 @@
     latestRoomData = null;
     roomCodeBox.classList.add('hidden');
     lobbyPlayersEl.classList.add('hidden');
-    onlineStatus.textContent = 'Enter your name, then create a room or enter a 6-character code to join.';
+    onlineCharReadyEl.classList.add('hidden');
+    btnOnlineReady.textContent = 'READY';
+    btnOnlineReady.classList.add('go');
+    onlineStatus.textContent = 'Create a room, join with a code, or invite a friend.';
     if (window.onlineManager) {
       await window.onlineManager.leaveRoom();
     }
@@ -247,9 +352,28 @@
     if (!data) return;
     onlineHostName = data.hostName || 'Host';
     onlineGuestName = data.guestName || 'Friend';
+    onlineHostChar = data.hostChar === 'girl' ? 'girl' : 'boy';
+    onlineGuestChar = data.guestChar === 'girl' ? 'girl' : 'boy';
+
     lobbyPlayersEl.classList.remove('hidden');
     lobbyHostNameEl.textContent = `Host: ${onlineHostName}`;
-    lobbyGuestNameEl.textContent = data.guestName ? `Friend: ${data.guestName}` : 'Friend: Waiting...';
+    const hostCharLabel = onlineHostChar === 'girl' ? 'Girl' : 'Boy';
+    lobbyHostCharEl.textContent = `${hostCharLabel} • ${data.hostReady ? 'Ready' : 'Not Ready'}`;
+
+    if (data.guestName) {
+      lobbyGuestNameEl.textContent = `Friend: ${onlineGuestName}`;
+      const guestCharLabel = onlineGuestChar === 'girl' ? 'Girl' : 'Boy';
+      lobbyGuestCharEl.textContent = `${guestCharLabel} • ${data.guestReady ? 'Ready' : 'Not Ready'}`;
+      onlineCharReadyEl.classList.remove('hidden');
+    } else {
+      lobbyGuestNameEl.textContent = 'Friend: Waiting...';
+      lobbyGuestCharEl.textContent = '-';
+      onlineCharReadyEl.classList.add('hidden');
+    }
+
+    const myReady = onlineRole === 'host' ? Boolean(data.hostReady) : Boolean(data.guestReady);
+    btnOnlineReady.textContent = myReady ? 'UNREADY' : 'READY';
+    btnOnlineReady.classList.toggle('go', !myReady);
   }
 
   let disconnectGraceTimer = null;
@@ -289,9 +413,13 @@
     if (onlineRole === 'host') {
       if (data.status === 'waiting' && data.guestUid && data.guestName && data.guestConnected) {
         clearDisconnectGrace();
-        onlineStatus.textContent = `${data.guestName} joined! Starting match...`;
-        window.onlineManager.setRoomStatus('playing');
-        startOrRestartGame();
+        if (data.hostReady && data.guestReady) {
+          onlineStatus.textContent = 'Both players ready! Starting match...';
+          window.onlineManager.setRoomStatus('playing');
+          startOrRestartGame();
+        } else {
+          onlineStatus.textContent = `${data.guestName} joined! Pick your fighter and press READY.`;
+        }
       } else if (data.status === 'playing') {
         if (data.guestConnected === false) {
           if (!disconnectGraceTimer && activeSceneRef && activeSceneRef.mode === 'online' && !activeSceneRef.roundOver) {
@@ -326,8 +454,8 @@
           h2: 100,
           s1: 'idle',
           s2: 'idle',
-          p1: 'boy_idle',
-          p2: 'girl_idle',
+          p1: `${onlineHostChar}_idle`,
+          p2: `${onlineGuestChar}_idle`,
           d1: 0,
           d2: 0,
           a1: null,
@@ -392,19 +520,14 @@
 
   btnCreateRoom.addEventListener('click', async () => {
     if (!window.onlineManager) return;
-    const trimmed = inputPlayerName.value.trim();
-    if (trimmed.length < 1 || trimmed.length > 12) {
-      onlineStatus.textContent = 'Please enter a name (1 to 12 characters).';
-      return;
-    }
-    savePlayerName(trimmed);
+    const playerName = getPlayerDisplayName();
     onlineStatus.textContent = 'Creating room...';
     try {
       onlineRole = 'host';
-      const code = await window.onlineManager.createRoom(trimmed, handleRoomUpdate, handleConnectionChange);
+      const code = await window.onlineManager.createRoom(playerName, selectedCharacter, handleRoomUpdate, handleConnectionChange);
       roomCodeDisplay.textContent = code;
       roomCodeBox.classList.remove('hidden');
-      onlineStatus.textContent = 'Share this code! Waiting for your friend...';
+      onlineStatus.textContent = 'Share this code or invite a friend! Waiting for opponent...';
     } catch (err) {
       onlineRole = null;
       onlineStatus.textContent = err.message || 'Failed to create room.';
@@ -413,24 +536,39 @@
 
   btnJoinRoom.addEventListener('click', async () => {
     if (!window.onlineManager) return;
-    const trimmed = inputPlayerName.value.trim();
-    if (trimmed.length < 1 || trimmed.length > 12) {
-      onlineStatus.textContent = 'Please enter a name (1 to 12 characters).';
-      return;
-    }
-    savePlayerName(trimmed);
+    const playerName = getPlayerDisplayName();
     const rawCode = inputRoomCode.value;
     onlineStatus.textContent = 'Joining room...';
     try {
       onlineRole = 'guest';
-      const code = await window.onlineManager.joinRoom(trimmed, rawCode, handleRoomUpdate, handleConnectionChange);
+      const code = await window.onlineManager.joinRoom(playerName, rawCode, selectedCharacter, handleRoomUpdate, handleConnectionChange);
       roomCodeDisplay.textContent = code;
       roomCodeBox.classList.remove('hidden');
-      onlineStatus.textContent = `Joined ${code}! Waiting for host to start...`;
+      onlineStatus.textContent = `Joined ${code}! Pick your fighter and press READY.`;
     } catch (err) {
       onlineRole = null;
       onlineStatus.textContent = err.message || 'Failed to join room.';
     }
+  });
+
+  btnLobbyBoy.addEventListener('click', () => {
+    setSelectedCharacter('boy', true);
+    if (window.onlineManager && window.onlineManager.roomCode) {
+      window.onlineManager.setRoomCharacter('boy');
+    }
+  });
+
+  btnLobbyGirl.addEventListener('click', () => {
+    setSelectedCharacter('girl', true);
+    if (window.onlineManager && window.onlineManager.roomCode) {
+      window.onlineManager.setRoomCharacter('girl');
+    }
+  });
+
+  btnOnlineReady.addEventListener('click', () => {
+    if (!window.onlineManager || !latestRoomData) return;
+    const cur = onlineRole === 'host' ? Boolean(latestRoomData.hostReady) : Boolean(latestRoomData.guestReady);
+    window.onlineManager.setRoomReady(!cur);
   });
 
   btnLeaveRoom.addEventListener('click', leaveOnlineLobby);
@@ -732,6 +870,8 @@
 
       this.p1Name = this.mode === 'online' ? onlineHostName : (this.mode === '1p' ? 'YOU' : 'PLAYER 1');
       this.p2Name = this.mode === 'online' ? onlineGuestName : (this.mode === '1p' ? 'CPU' : 'PLAYER 2');
+      this.p1Prefix = this.mode === 'online' ? onlineHostChar : selectedCharacter;
+      this.p2Prefix = this.mode === 'online' ? onlineGuestChar : (this.p1Prefix === 'boy' ? 'girl' : 'boy');
 
       this.input.addPointer(3);
       this.roundTime = ROUND_SECONDS;
@@ -1086,32 +1226,39 @@
     }
 
     createFighters() {
+      const sameChar = this.p1Prefix === this.p2Prefix;
+
       this.p1 = this.makeFighter({
         id: 'p1',
-        prefix: 'boy',
+        prefix: this.p1Prefix,
         x: 390,
         flipX: false,
-        hasBlockPose: true,
-        phaseOffset: 0
+        hasBlockPose: this.p1Prefix === 'boy',
+        phaseOffset: 0,
+        sameCharTint: null
       });
 
       this.p2 = this.makeFighter({
         id: 'p2',
-        prefix: 'girl',
+        prefix: this.p2Prefix,
         x: 890,
         flipX: true,
-        hasBlockPose: false,
-        phaseOffset: 1.7
+        hasBlockPose: this.p2Prefix === 'boy',
+        phaseOffset: 1.7,
+        sameCharTint: sameChar ? 0xffd166 : null
       });
 
       this.p1.opponent = this.p2;
       this.p2.opponent = this.p1;
     }
 
-    makeFighter({ id, prefix, x, flipX, hasBlockPose, phaseOffset }) {
+    makeFighter({ id, prefix, x, flipX, hasBlockPose, phaseOffset, sameCharTint }) {
       const sprite = this.add.sprite(x, FLOOR_Y, `${prefix}_idle`);
       sprite.setFlipX(flipX);
       sprite.setDepth(3);
+      if (sameCharTint) {
+        sprite.setTint(sameCharTint);
+      }
 
       const shadowOuter = this.add.ellipse(x, FLOOR_Y + 4, 210, 36, 0x000000, 0.22).setDepth(1);
       const shadowInner = this.add.ellipse(x, FLOOR_Y + 4, 145, 22, 0x000000, 0.36).setDepth(1);
@@ -1139,6 +1286,7 @@
         guardRing,
         stars,
         hasBlockPose,
+        sameCharTint: sameCharTint || null,
         phaseOffset,
         baseX: x,
         targetRemoteX: x,
@@ -1876,7 +2024,8 @@
         f.stateTimer -= delta;
         if (f.stateTimer <= 0) {
           f.state = 'idle';
-          f.sprite.clearTint();
+          if (f.sameCharTint) f.sprite.setTint(f.sameCharTint);
+          else f.sprite.clearTint();
           this.applyPose(f, `${f.prefix}_idle`);
         }
       }
@@ -2127,6 +2276,14 @@
 
       if (this.mode === 'online' && this.onlineRole === 'host') {
         this.pushHostState(null, true);
+      }
+
+      if (this.mode === '1p' && window.onlineManager && window.onlineManager.profile) {
+        if (winnerId === 'p1') window.onlineManager.recordMatchResult(true);
+        else if (winnerId === 'p2') window.onlineManager.recordMatchResult(false);
+      } else if (this.mode === 'online' && window.onlineManager && window.onlineManager.profile) {
+        if (winnerId === 'p1') window.onlineManager.recordMatchResult(this.onlineRole === 'host');
+        else if (winnerId === 'p2') window.onlineManager.recordMatchResult(this.onlineRole === 'guest');
       }
 
       const reduced = prefersReducedMotion();
@@ -2387,5 +2544,272 @@
     startOverlay.classList.remove('hidden');
   });
 
-  btnStart.addEventListener('click', startOrRestartGame);
+  btnStart.addEventListener('click', () => {
+    characterModal.classList.remove('hidden');
+  });
+
+  btnCloseCharacter.addEventListener('click', () => {
+    characterModal.classList.add('hidden');
+  });
+
+  cardCharBoy.addEventListener('click', () => setSelectedCharacter('boy', true));
+  cardCharGirl.addEventListener('click', () => setSelectedCharacter('girl', true));
+
+  btnCharConfirm.addEventListener('click', () => {
+    characterModal.classList.add('hidden');
+    startOrRestartGame();
+  });
+
+  // Profile & Onboarding Handlers
+  btnOpenProfile.addEventListener('click', () => {
+    profileStatus.textContent = '';
+    if (window.onlineManager && window.onlineManager.profile) {
+      refreshProfileUI(window.onlineManager.profile);
+    }
+    profileModal.classList.remove('hidden');
+  });
+
+  btnCloseProfile.addEventListener('click', () => {
+    profileModal.classList.add('hidden');
+  });
+
+  btnCopyId.addEventListener('click', async () => {
+    const idText = profileIdVal.textContent;
+    try {
+      await navigator.clipboard.writeText(idText);
+      profileStatus.textContent = `Copied "${idText}" to clipboard!`;
+    } catch (e) {
+      profileStatus.textContent = `Your Player ID is: ${idText}`;
+    }
+  });
+
+  btnSaveRename.addEventListener('click', async () => {
+    if (!window.onlineManager) return;
+    profileStatus.textContent = 'Saving name...';
+    try {
+      await window.onlineManager.renameProfile(inputProfileRename.value);
+      profileStatus.textContent = 'Username updated!';
+    } catch (err) {
+      profileStatus.textContent = err.message || 'Failed to update name.';
+    }
+  });
+
+  btnOnboardSave.addEventListener('click', async () => {
+    if (!window.onlineManager) return;
+    onboardStatus.textContent = 'Creating profile...';
+    try {
+      const profile = await window.onlineManager.createProfile(inputOnboardName.value, selectedCharacter);
+      refreshProfileUI(profile);
+      onboardingModal.classList.add('hidden');
+    } catch (err) {
+      onboardStatus.textContent = err.message || 'Failed to create profile.';
+    }
+  });
+
+  async function handleGoogleAuth(statusEl, closeOnboarding = false) {
+    if (!window.onlineManager) return;
+    statusEl.textContent = 'Signing in with Google...';
+    try {
+      const res = await window.onlineManager.signInWithGoogle();
+      if (res.profile) {
+        refreshProfileUI(res.profile);
+        statusEl.textContent = res.restored ? 'Restored your Google-linked profile!' : 'Google account linked!';
+        if (closeOnboarding) onboardingModal.classList.add('hidden');
+      } else {
+        statusEl.textContent = 'Google signed in! Enter a username above to finish.';
+      }
+    } catch (err) {
+      statusEl.textContent = err.message || 'Google sign-in failed.';
+    }
+  }
+
+  btnOnboardGoogle.addEventListener('click', () => handleGoogleAuth(onboardStatus, true));
+  btnProfileGoogle.addEventListener('click', () => handleGoogleAuth(profileStatus, false));
+
+  // Friends & Invites Handlers
+  let currentInvites = [];
+
+  function renderSocialUI({ friends, requests, invites }) {
+    currentInvites = invites || [];
+    const reqCount = (requests || []).length;
+    friendsBadge.textContent = String(reqCount);
+    friendsBadge.classList.toggle('hidden', reqCount === 0);
+
+    // Incoming Friend Requests
+    friendRequestsSection.classList.toggle('hidden', reqCount === 0);
+    friendRequestsList.innerHTML = '';
+    (requests || []).forEach((req) => {
+      const row = document.createElement('div');
+      row.className = 'friend-row';
+
+      const info = document.createElement('div');
+      info.className = 'friend-info';
+      const strong = document.createElement('strong');
+      strong.textContent = req.fromName || 'Player';
+      const idSpan = document.createElement('span');
+      idSpan.className = 'id-pill';
+      idSpan.textContent = req.fromPlayerId || '';
+      info.appendChild(strong);
+      info.appendChild(idSpan);
+
+      const actions = document.createElement('div');
+      actions.className = 'pwa-banner-actions';
+      const acceptBtn = document.createElement('button');
+      acceptBtn.className = 'mini-btn go';
+      acceptBtn.textContent = 'Accept';
+      acceptBtn.addEventListener('click', () => window.onlineManager.acceptFriendRequest(req.fromUid));
+
+      const declineBtn = document.createElement('button');
+      declineBtn.className = 'mini-btn';
+      declineBtn.textContent = 'Decline';
+      declineBtn.addEventListener('click', () => window.onlineManager.declineFriendRequest(req.fromUid));
+
+      actions.appendChild(acceptBtn);
+      actions.appendChild(declineBtn);
+      row.appendChild(info);
+      row.appendChild(actions);
+      friendRequestsList.appendChild(row);
+    });
+
+    // Friends List
+    friendsList.innerHTML = '';
+    if (!friends || friends.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-hint';
+      empty.textContent = 'No friends yet. Add someone by their Player ID!';
+      friendsList.appendChild(empty);
+    } else {
+      friends.forEach((fr) => {
+        const row = document.createElement('div');
+        row.className = 'friend-row';
+
+        const info = document.createElement('div');
+        info.className = 'friend-info';
+        const dot = document.createElement('span');
+        dot.className = `status-dot ${fr.online ? 'online' : ''}`;
+        const nameEl = document.createElement('strong');
+        nameEl.textContent = fr.name;
+        const charEl = document.createElement('span');
+        charEl.className = 'id-pill';
+        charEl.textContent = fr.character === 'girl' ? 'Girl' : 'Boy';
+        info.appendChild(dot);
+        info.appendChild(nameEl);
+        info.appendChild(charEl);
+
+        const actions = document.createElement('div');
+        actions.className = 'pwa-banner-actions';
+
+        if (fr.online) {
+          const inviteBtn = document.createElement('button');
+          inviteBtn.className = 'mini-btn go';
+          inviteBtn.textContent = 'Invite';
+          inviteBtn.addEventListener('click', async () => {
+            friendsStatus.textContent = `Inviting ${fr.name}...`;
+            try {
+              setMode('online');
+              onlineRole = 'host';
+              const code = await window.onlineManager.createRoom(
+                getPlayerDisplayName(),
+                selectedCharacter,
+                handleRoomUpdate,
+                handleConnectionChange
+              );
+              await window.onlineManager.inviteFriend(fr.uid, code);
+              roomCodeDisplay.textContent = code;
+              roomCodeBox.classList.remove('hidden');
+              onlineStatus.textContent = `Invited ${fr.name}! Waiting for them to accept...`;
+              friendsModal.classList.add('hidden');
+            } catch (err) {
+              friendsStatus.textContent = err.message || 'Failed to invite friend.';
+            }
+          });
+          actions.appendChild(inviteBtn);
+        }
+
+        const removeBtn = document.createElement('button');
+        removeBtn.className = 'mini-btn';
+        removeBtn.textContent = 'Remove';
+        removeBtn.addEventListener('click', () => window.onlineManager.removeFriend(fr.uid));
+
+        actions.appendChild(removeBtn);
+        row.appendChild(info);
+        row.appendChild(actions);
+        friendsList.appendChild(row);
+      });
+    }
+
+    // Incoming Match Invite Popup
+    if (currentInvites.length > 0 && (!activeSceneRef || activeSceneRef.roundOver || !startOverlay.classList.contains('hidden'))) {
+      const inv = currentInvites[0];
+      inviteMessage.textContent = `${inv.fromName || 'A friend'} invited you to a match!`;
+      inviteBanner.classList.remove('hidden');
+    } else {
+      inviteBanner.classList.add('hidden');
+    }
+  }
+
+  btnOpenFriends.addEventListener('click', () => {
+    friendsStatus.textContent = '';
+    friendsModal.classList.remove('hidden');
+  });
+
+  btnCloseFriends.addEventListener('click', () => {
+    friendsModal.classList.add('hidden');
+  });
+
+  btnAddFriend.addEventListener('click', async () => {
+    if (!window.onlineManager) return;
+    friendsStatus.textContent = 'Sending request...';
+    try {
+      await window.onlineManager.sendFriendRequest(inputFriendId.value);
+      inputFriendId.value = '';
+      friendsStatus.textContent = 'Friend request sent!';
+    } catch (err) {
+      friendsStatus.textContent = err.message || 'Failed to send friend request.';
+    }
+  });
+
+  btnInviteAccept.addEventListener('click', async () => {
+    if (!currentInvites.length || !window.onlineManager) return;
+    const inv = currentInvites[0];
+    inviteBanner.classList.add('hidden');
+    await window.onlineManager.clearMatchInvite(inv.fromUid);
+    setMode('online');
+    try {
+      onlineRole = 'guest';
+      const code = await window.onlineManager.joinRoom(
+        getPlayerDisplayName(),
+        inv.roomCode,
+        selectedCharacter,
+        handleRoomUpdate,
+        handleConnectionChange
+      );
+      roomCodeDisplay.textContent = code;
+      roomCodeBox.classList.remove('hidden');
+      onlineStatus.textContent = `Joined ${code}! Pick your fighter and press READY.`;
+    } catch (err) {
+      onlineRole = null;
+      onlineStatus.textContent = err.message || 'Could not join invited room.';
+    }
+  });
+
+  btnInviteDecline.addEventListener('click', async () => {
+    if (!currentInvites.length || !window.onlineManager) return;
+    const inv = currentInvites[0];
+    inviteBanner.classList.add('hidden');
+    await window.onlineManager.clearMatchInvite(inv.fromUid);
+  });
+
+  // Boot Profile on Load
+  window.addEventListener('DOMContentLoaded', async () => {
+    if (!window.onlineManager) return;
+    window.onlineManager.onProfileChange = refreshProfileUI;
+    window.onlineManager.onSocialChange = renderSocialUI;
+    const profile = await window.onlineManager.loadProfile();
+    if (!profile) {
+      onboardingModal.classList.remove('hidden');
+    } else {
+      refreshProfileUI(profile);
+    }
+  });
 })();

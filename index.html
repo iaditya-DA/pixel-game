@@ -24,9 +24,20 @@
   <!-- Start / Title Overlay -->
   <div id="start-overlay" class="overlay split-bg">
     <div class="menu-card">
-      <div class="title-badge">2D ARCADE BOXING</div>
+      <div class="profile-bar">
+        <div class="profile-summary">
+          <strong id="hud-profile-name">Player</strong>
+          <span id="hud-profile-id" class="id-pill">BX-----</span>
+          <span id="hud-profile-record" class="record-pill">0W - 0L</span>
+        </div>
+        <div class="profile-bar-actions">
+          <button id="btn-open-profile" class="mini-btn">Profile</button>
+          <button id="btn-open-friends" class="mini-btn">Friends <span id="friends-badge" class="notif-badge hidden">0</span></button>
+        </div>
+      </div>
+
       <h1 class="game-title">RING RUMBLE</h1>
-      <p class="subtitle">Boy (Blue Gloves) vs Girl (Red Gloves)</p>
+      <p class="subtitle">Choose a mode to step into the ring</p>
 
       <div id="mode-selector" class="mode-selector">
         <button id="btn-mode-1p" class="mode-btn active" data-mode="1p">Play vs CPU</button>
@@ -35,9 +46,6 @@
       </div>
 
       <div id="online-panel" class="online-panel hidden">
-        <div class="name-row">
-          <input id="input-player-name" class="name-input" type="text" maxlength="12" placeholder="Your name (1-12 chars)" autocomplete="off" />
-        </div>
         <div class="online-actions">
           <button id="btn-create-room" class="comic-btn">Create Room</button>
           <div class="join-group">
@@ -51,11 +59,25 @@
           <button id="btn-leave-room" class="mini-btn">Leave</button>
         </div>
         <div id="lobby-players" class="lobby-players hidden">
-          <span id="lobby-host-name">Host: -</span>
+          <div class="lobby-player-box">
+            <span id="lobby-host-name">Host: -</span>
+            <small id="lobby-host-char">Boy &bull; Not Ready</small>
+          </div>
           <span class="lobby-vs">VS</span>
-          <span id="lobby-guest-name">Friend: Waiting...</span>
+          <div class="lobby-player-box">
+            <span id="lobby-guest-name">Friend: Waiting...</span>
+            <small id="lobby-guest-char">-</small>
+          </div>
         </div>
-        <div id="online-status" class="online-status">Enter your name, then create a room or enter a 6-character code to join.</div>
+        <div id="online-char-ready" class="online-char-ready hidden">
+          <div class="char-toggle-group">
+            <span>Your Fighter:</span>
+            <button id="btn-lobby-boy" class="mini-btn go">Boy</button>
+            <button id="btn-lobby-girl" class="mini-btn">Girl</button>
+          </div>
+          <button id="btn-online-ready" class="comic-btn go">READY</button>
+        </div>
+        <div id="online-status" class="online-status">Create a room, join with a code, or invite a friend.</div>
       </div>
 
       <div id="controls-info" class="controls-info">
@@ -64,9 +86,114 @@
       </div>
 
       <div class="menu-actions">
-        <button id="btn-start" class="comic-btn go">START FIGHT</button>
+        <button id="btn-start" class="comic-btn go">CHOOSE CHARACTER</button>
         <button id="btn-controls" class="comic-btn">Controls</button>
         <button id="btn-sounds" class="comic-btn">Custom Sounds</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- First Launch Username Onboarding Modal -->
+  <div id="onboarding-modal" class="overlay hidden">
+    <div class="menu-card small-card">
+      <div class="modal-header">
+        <h2>Welcome, Boxer!</h2>
+      </div>
+      <p class="sound-hint">Choose your username (3 to 12 characters) to create your Player ID.</p>
+      <div class="form-row">
+        <input id="input-onboard-name" class="name-input" type="text" maxlength="12" placeholder="Username (3-12 chars)" autocomplete="off" />
+        <button id="btn-onboard-save" class="comic-btn go">Create Profile</button>
+      </div>
+      <div class="divider-or">OR</div>
+      <button id="btn-onboard-google" class="comic-btn">Sign in with Google</button>
+      <div id="onboard-status" class="sound-status"></div>
+    </div>
+  </div>
+
+  <!-- Profile Modal -->
+  <div id="profile-modal" class="overlay hidden">
+    <div class="menu-card small-card">
+      <div class="modal-header">
+        <h2>Player Profile</h2>
+        <button id="btn-close-profile" class="close-btn" aria-label="Close">&times;</button>
+      </div>
+      <div class="profile-details">
+        <div class="profile-row">
+          <span>Player ID</span>
+          <div class="profile-id-wrap">
+            <strong id="profile-id-val">BX-----</strong>
+            <button id="btn-copy-id" class="mini-btn">Copy</button>
+          </div>
+        </div>
+        <div class="profile-row">
+          <span>Username</span>
+          <div class="profile-id-wrap">
+            <input id="input-profile-rename" class="name-input compact" type="text" maxlength="12" />
+            <button id="btn-save-rename" class="mini-btn go">Save</button>
+          </div>
+        </div>
+        <div class="profile-row">
+          <span>Character</span>
+          <strong id="profile-char-val">Boy</strong>
+        </div>
+        <div class="profile-row">
+          <span>Record</span>
+          <strong id="profile-stats-val">0 Wins - 0 Losses</strong>
+        </div>
+      </div>
+      <div class="profile-google-row">
+        <button id="btn-profile-google" class="comic-btn">Sign in with Google</button>
+      </div>
+      <div id="profile-status" class="sound-status"></div>
+    </div>
+  </div>
+
+  <!-- Choose Your Character Modal -->
+  <div id="character-modal" class="overlay hidden">
+    <div class="menu-card char-card">
+      <div class="modal-header">
+        <h2>Choose Your Character</h2>
+        <button id="btn-close-character" class="close-btn" aria-label="Close">&times;</button>
+      </div>
+      <div class="char-grid">
+        <button id="card-char-boy" class="char-option selected" data-char="boy">
+          <img id="img-char-boy" src="assets/boy_win.png" alt="Boy Boxer" />
+          <strong>Boy (Blue Gloves)</strong>
+        </button>
+        <button id="card-char-girl" class="char-option" data-char="girl">
+          <img id="img-char-girl" src="assets/girl_idle.png" alt="Girl Boxer" />
+          <strong>Girl (Red Gloves)</strong>
+        </button>
+      </div>
+      <div class="menu-actions">
+        <button id="btn-char-confirm" class="comic-btn go">FIGHT!</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Friends Modal -->
+  <div id="friends-modal" class="overlay hidden">
+    <div class="menu-card sound-card">
+      <div class="modal-header">
+        <h2>Friends</h2>
+        <button id="btn-close-friends" class="close-btn" aria-label="Close">&times;</button>
+      </div>
+      <div class="form-row">
+        <input id="input-friend-id" class="room-input" type="text" maxlength="8" placeholder="BX-XXXXX" autocomplete="off" />
+        <button id="btn-add-friend" class="comic-btn go">Add Friend</button>
+      </div>
+      <div id="friends-status" class="sound-status"></div>
+
+      <div id="friend-requests-section" class="friends-section hidden">
+        <h3>Friend Requests</h3>
+        <div id="friend-requests-list" class="friends-list"></div>
+      </div>
+
+      <div class="friends-section">
+        <h3>Your Friends</h3>
+        <div id="friends-list" class="friends-list">
+          <div class="empty-hint">No friends yet. Add someone by their Player ID!</div>
+        </div>
       </div>
     </div>
   </div>
@@ -88,11 +215,11 @@
         <p class="sound-hint">Click any action, then press a new key. Escape cancels. Duplicate keys are not allowed.</p>
         <div class="keybind-grid">
           <div class="keybind-col">
-            <h3>Player 1 (Boy)</h3>
+            <h3>Player 1</h3>
             <div id="p1-keybinds" class="keybind-list"></div>
           </div>
           <div class="keybind-col">
-            <h3>Player 2 (Girl)</h3>
+            <h3>Player 2</h3>
             <div id="p2-keybinds" class="keybind-list"></div>
           </div>
         </div>
@@ -151,6 +278,15 @@
       <div class="phone-icon">&#x1F4F1;</div>
       <h2>Rotate your phone</h2>
       <p>This game is played in landscape mode.</p>
+    </div>
+  </div>
+
+  <!-- Incoming Match Invite Popup -->
+  <div id="invite-banner" class="pwa-banner pwa-update hidden" role="dialog" aria-label="Match invite">
+    <span id="invite-message">Friend invited you to a match!</span>
+    <div class="pwa-banner-actions">
+      <button id="btn-invite-accept" class="mini-btn go">Accept</button>
+      <button id="btn-invite-decline" class="mini-btn">Decline</button>
     </div>
   </div>
 

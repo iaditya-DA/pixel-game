@@ -208,17 +208,20 @@
     rotateOverlay.classList.toggle('hidden', !isPortrait);
 
     if (phaserGame) {
-      const w = gameContainer.clientWidth || window.innerWidth;
-      const h = gameContainer.clientHeight || window.innerHeight;
-      phaserGame.scale.resize(w, h);
-      const scene = phaserGame.scene.getScene('FightScene');
-      if (scene) {
-        if (isPortrait && scene.scene.isActive()) {
-          scene.scene.pause();
-        } else if (!isPortrait && scene.scene.isPaused()) {
-          scene.scene.resume();
+      requestAnimationFrame(() => {
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        phaserGame.scale.resize(w, h);
+        const scene = phaserGame.scene.getScene('FightScene');
+        if (scene) {
+          if (scene.scene.isActive() && scene.handleResize) scene.handleResize();
+          if (isPortrait && scene.scene.isActive()) {
+            scene.scene.pause();
+          } else if (!isPortrait && scene.scene.isPaused()) {
+            scene.scene.resume();
+          }
         }
-      }
+      });
     }
   }
 
@@ -246,12 +249,22 @@
     lobbyGuestNameEl.textContent = data.guestName ? `Friend: ${data.guestName}` : 'Friend: Waiting...';
   }
 
+  let disconnectGraceTimer = null;
+
+  function clearDisconnectGrace() {
+    if (disconnectGraceTimer) {
+      clearTimeout(disconnectGraceTimer);
+      disconnectGraceTimer = null;
+    }
+  }
+
   function handleRoomUpdate(data) {
     latestRoomData = data;
 
     if (!data) {
+      clearDisconnectGrace();
       if (activeSceneRef && activeSceneRef.mode === 'online' && !activeSceneRef.roundOver) {
-        activeSceneRef.handleOpponentDisconnect('HOST DISCONNECTED');
+        activeSceneRef.handleOpponentDisconnect('HOST CLOSED THE ROOM');
       } else if (onlineRole === 'guest') {
         onlineStatus.textContent = 'Host closed the room.';
         roomCodeBox.classList.add('hidden');
@@ -265,26 +278,47 @@
 
     if (onlineRole === 'host') {
       if (data.status === 'waiting' && data.guestUid && data.guestName && data.guestConnected) {
+        clearDisconnectGrace();
         onlineStatus.textContent = `${data.guestName} joined! Starting match...`;
         window.onlineManager.setRoomStatus('playing');
         startOrRestartGame();
-      } else if (data.status === 'playing' && data.guestConnected === false) {
-        if (activeSceneRef && activeSceneRef.mode === 'online' && !activeSceneRef.roundOver) {
-          activeSceneRef.handleOpponentDisconnect('OPPONENT DISCONNECTED');
+      } else if (data.status === 'playing') {
+        if (data.guestConnected === false) {
+          if (!disconnectGraceTimer && activeSceneRef && activeSceneRef.mode === 'online' && !activeSceneRef.roundOver) {
+            disconnectGraceTimer = setTimeout(() => {
+              disconnectGraceTimer = null;
+              if (latestRoomData && latestRoomData.guestConnected === false && activeSceneRef && !activeSceneRef.roundOver) {
+                activeSceneRef.handleOpponentDisconnect('OPPONENT DISCONNECTED');
+              }
+            }, 5000);
+          }
+        } else {
+          clearDisconnectGrace();
         }
-      } else if (data.hostRematch && data.guestRematch && activeSceneRef && activeSceneRef.roundOver) {
+      }
+      if (data.hostRematch && data.guestRematch && activeSceneRef && activeSceneRef.roundOver) {
         window.onlineManager.resetRematchFlags();
         window.soundManager.stopAllVoices();
         activeSceneRef.scene.restart();
       }
     } else if (onlineRole === 'guest') {
       if (data.hostConnected === false) {
-        if (activeSceneRef && activeSceneRef.mode === 'online' && !activeSceneRef.roundOver) {
-          activeSceneRef.handleOpponentDisconnect('HOST DISCONNECTED');
-        } else {
-          onlineStatus.textContent = 'Host disconnected.';
+        if (data.status === 'waiting') {
+          onlineStatus.textContent = 'Host is switching apps / reconnecting...';
+        } else if (data.status === 'playing' && !disconnectGraceTimer && activeSceneRef && !activeSceneRef.roundOver) {
+          disconnectGraceTimer = setTimeout(() => {
+            disconnectGraceTimer = null;
+            if (latestRoomData && latestRoomData.hostConnected === false && activeSceneRef && !activeSceneRef.roundOver) {
+              activeSceneRef.handleOpponentDisconnect('HOST DISCONNECTED');
+            }
+          }, 5000);
         }
         return;
+      } else {
+        clearDisconnectGrace();
+        if (data.status === 'waiting') {
+          onlineStatus.textContent = `Joined ${window.onlineManager.roomCode}! Waiting for host to start...`;
+        }
       }
       if (data.status === 'playing' && startOverlay && !startOverlay.classList.contains('hidden')) {
         startOrRestartGame();
@@ -933,12 +967,14 @@
       this.hpBarMaxWidth = barOuterW - 8;
 
       this.p1NameLabel.setPosition(leftX, topY);
-      this.p1BarBg.setPosition(leftX, topY + 36).setSize(barOuterW, 32);
+      this.p1BarBg.setPosition(leftX, topY + 36);
+      this.p1BarBg.width = barOuterW;
       this.p1TrailBar.setPosition(leftX + 4, topY + 40);
       this.p1HpBar.setPosition(leftX + 4, topY + 40);
 
       this.p2NameLabel.setPosition(rightX, topY);
-      this.p2BarBg.setPosition(rightX, topY + 36).setSize(barOuterW, 32);
+      this.p2BarBg.setPosition(rightX, topY + 36);
+      this.p2BarBg.width = barOuterW;
       this.p2TrailBar.setPosition(rightX - 4, topY + 40);
       this.p2HpBar.setPosition(rightX - 4, topY + 40);
 

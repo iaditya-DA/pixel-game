@@ -2,7 +2,7 @@
   "rules": {
     "rooms": {
       "$roomId": {
-        ".read": "auth != null && (data.child('hostUid').val() === auth.uid || data.child('guestUid').val() === auth.uid)",
+        ".read": "auth != null && (data.child('hostUid').val() === auth.uid || data.child('guestUid').val() === auth.uid || (data.child('hostUid').exists() && !data.child('guestUid').exists()))",
         ".write": "auth != null && ((!data.exists() && newData.child('hostUid').val() === auth.uid) || (data.child('hostUid').val() === auth.uid && !newData.exists()))",
         "hostUid": {
           ".write": "auth != null && ((!data.parent().exists() && newData.val() === auth.uid) || (data.val() === auth.uid && !newData.exists()))",
@@ -13,6 +13,7 @@
           ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12"
         },
         "guestUid": {
+          ".read": "auth != null",
           ".write": "auth != null && ((data.parent().child('hostUid').exists() && data.parent().child('hostUid').val() !== auth.uid && !data.exists() && newData.val() === auth.uid) || (data.val() === auth.uid && !newData.exists()) || (data.parent().child('hostUid').val() === auth.uid && !newData.exists()))",
           ".validate": "newData.isString() && newData.val() === auth.uid"
         },

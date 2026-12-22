@@ -3,8 +3,10 @@ import { getAuth, signInAnonymously, onAuthStateChanged } from 'https://www.gsta
 import {
   getDatabase,
   ref,
+  get,
   set,
   update,
+  runTransaction,
   onValue,
   onDisconnect,
   off,
@@ -35,12 +37,22 @@ function generateRoomCode() {
   return code;
 }
 
+function normalizeRoomCode(rawCode) {
+  return (rawCode || '').trim().toUpperCase();
+}
+
 function sanitizePlayerName(rawName) {
   const trimmed = (rawName || '').trim();
   if (trimmed.length < 1 || trimmed.length > 12) {
     throw new Error('Please enter a name (1 to 12 characters).');
   }
   return trimmed;
+}
+
+function formatFirebaseError(err, fallback) {
+  if (!err) return fallback;
+  if (err.code && err.message) return `${err.code}: ${err.message}`;
+  return err.message || fallback;
 }
 
 class OnlineManager {
@@ -50,6 +62,7 @@ class OnlineManager {
     this.role = null; // 'host' | 'guest'
     this.roomRef = null;
     this.unsubRoom = null;
+    this.unsubConnected = null;
     this.onRoomUpdate = null;
     this.onAuthReady = this._initAuth();
   }
@@ -59,11 +72,12 @@ class OnlineManager {
       onAuthStateChanged(auth, (user) => {
         if (user) {
           this.uid = user.uid;
+          console.log('[Online] Anonymous auth ready, uid:', user.uid);
           resolve(user.uid);
         }
       });
       signInAnonymously(auth).catch((err) => {
-        console.error('Anonymous auth failed:', err);
+        console.error('[Online] Anonymous auth failed:', err);
         reject(err);
       });
     });
@@ -71,16 +85,44 @@ class OnlineManager {
 
   async ensureAuth() {
     if (this.uid) return this.uid;
+    console.log('[Online] Waiting for anonymous sign-in...');
     return this.onAuthReady;
+  }
+
+  _setupPresence(code, role) {
+    if (this.unsubConnected) {
+      this.unsubConnected();
+      this.unsubConnected = null;
+    }
+
+    const connectedRef = ref(db, '.info/connected');
+    const field = role === 'host' ? 'hostConnected' : 'guestConnected';
+    const connRef = ref(db, `rooms/${code}/${field}`);
+
+    this.unsubConnected = onValue(connectedRef, (snap) => {
+      if (snap.val() === true) {
+        console.log(`[Online] .info/connected = true (${role} in ${code}), restoring ${field}`);
+        // Do NOT delete the room or guest slot on disconnect; only mark presence false
+        onDisconnect(connRef).set(false).catch((e) => {
+          console.warn('[Online] onDisconnect registration warning:', e);
+        });
+        set(connRef, true).catch((e) => {
+          console.warn('[Online] Presence restore warning:', e);
+        });
+      } else {
+        console.log(`[Online] .info/connected = false (${role} in ${code})`);
+      }
+    });
   }
 
   async createRoom(rawName, onUpdate) {
     const hostName = sanitizePlayerName(rawName);
     await this.leaveRoom();
     const uid = await this.ensureAuth();
-    const code = generateRoomCode();
+    const code = normalizeRoomCode(generateRoomCode());
     const roomRef = ref(db, `rooms/${code}`);
 
+    console.log('[Online] Creating room:', code, 'hostName:', hostName, 'uid:', uid);
     await set(roomRef, {
       hostUid: uid,
       hostName,
@@ -89,61 +131,117 @@ class OnlineManager {
       status: 'waiting'
     });
 
-    onDisconnect(ref(db, `rooms/${code}/hostConnected`)).set(false);
-
     this.roomCode = code;
     this.role = 'host';
     this.roomRef = roomRef;
     this.onRoomUpdate = onUpdate;
 
-    this.unsubRoom = onValue(roomRef, (snap) => {
-      const data = snap.val();
-      if (this.onRoomUpdate) this.onRoomUpdate(data);
-    });
+    this._setupPresence(code, 'host');
+
+    this.unsubRoom = onValue(
+      roomRef,
+      (snap) => {
+        const data = snap.val();
+        console.log('[Online] Host room update:', code, data ? data.status : null);
+        if (this.onRoomUpdate) this.onRoomUpdate(data);
+      },
+      (err) => {
+        console.error('[Online] Host room listener error:', err);
+      }
+    );
 
     return code;
   }
 
   async joinRoom(rawName, rawCode, onUpdate) {
     const guestName = sanitizePlayerName(rawName);
-    const code = (rawCode || '').trim().toUpperCase();
+    const code = normalizeRoomCode(rawCode);
+    console.log('[Online] Join step 1: normalized code =', code, 'guestName =', guestName);
+
     if (!/^[A-Z0-9]{6}$/.test(code)) {
       throw new Error('Enter a valid 6-character room code.');
     }
 
     await this.leaveRoom();
+
+    console.log('[Online] Join step 2: awaiting anonymous auth...');
     const uid = await this.ensureAuth();
-    const guestUidRef = ref(db, `rooms/${code}/guestUid`);
-
-    try {
-      await set(guestUidRef, uid);
-    } catch (err) {
-      throw new Error('Room not found, already full, or unavailable.');
-    }
-
-    const guestNameRef = ref(db, `rooms/${code}/guestName`);
-    const guestConnRef = ref(db, `rooms/${code}/guestConnected`);
-    const guestRematchRef = ref(db, `rooms/${code}/guestRematch`);
-
-    await set(guestNameRef, guestName);
-    await set(guestConnRef, true);
-    await set(guestRematchRef, false);
-
-    onDisconnect(guestUidRef).remove();
-    onDisconnect(guestNameRef).remove();
-    onDisconnect(guestRematchRef).remove();
-    onDisconnect(guestConnRef).set(false);
+    console.log('[Online] Join step 3: auth uid =', uid);
 
     const roomRef = ref(db, `rooms/${code}`);
+    let roomSnap;
+    try {
+      console.log('[Online] Join step 4: reading room', code);
+      roomSnap = await get(roomRef);
+    } catch (err) {
+      console.error('[Online] Join step 4 failed (read room):', err);
+      throw new Error(formatFirebaseError(err, 'Unable to read room.'));
+    }
+
+    if (!roomSnap.exists()) {
+      console.warn('[Online] Join step 4: room does not exist:', code);
+      throw new Error(`Room "${code}" not found.`);
+    }
+
+    const existing = roomSnap.val();
+    if (existing.hostUid === uid) {
+      throw new Error('You cannot join your own room as a guest.');
+    }
+    if (existing.guestUid && existing.guestUid !== uid) {
+      console.warn('[Online] Join step 4: room is already full:', existing.guestUid);
+      throw new Error(`Room "${code}" is already full (max 2 players).`);
+    }
+
+    const guestUidRef = ref(db, `rooms/${code}/guestUid`);
+    console.log('[Online] Join step 5: running transaction on guestUid...');
+    let txResult;
+    try {
+      txResult = await runTransaction(guestUidRef, (current) => {
+        // First local cache value can be null; allow claiming empty slot or re-claiming own slot
+        if (current === null || current === uid) {
+          return uid;
+        }
+        return; // Abort transaction if another guest already claimed it
+      });
+    } catch (err) {
+      console.error('[Online] Join step 5 failed (transaction error):', err);
+      throw new Error(formatFirebaseError(err, 'Failed to claim guest slot.'));
+    }
+
+    console.log('[Online] Join step 5 result: committed =', txResult.committed, 'val =', txResult.snapshot.val());
+    if (!txResult.committed || txResult.snapshot.val() !== uid) {
+      throw new Error(`Room "${code}" is already full (max 2 players).`);
+    }
+
+    console.log('[Online] Join step 6: writing guestName, guestConnected, guestRematch');
+    try {
+      await set(ref(db, `rooms/${code}/guestName`), guestName);
+      await set(ref(db, `rooms/${code}/guestConnected`), true);
+      await set(ref(db, `rooms/${code}/guestRematch`), false);
+    } catch (err) {
+      console.error('[Online] Join step 6 failed:', err);
+      throw new Error(formatFirebaseError(err, 'Failed to save player name.'));
+    }
+
     this.roomCode = code;
     this.role = 'guest';
     this.roomRef = roomRef;
     this.onRoomUpdate = onUpdate;
 
-    this.unsubRoom = onValue(roomRef, (snap) => {
-      const data = snap.val();
-      if (this.onRoomUpdate) this.onRoomUpdate(data);
-    });
+    this._setupPresence(code, 'guest');
+
+    console.log('[Online] Join step 7: attaching onValue listener on room', code);
+    this.unsubRoom = onValue(
+      roomRef,
+      (snap) => {
+        const data = snap.val();
+        console.log('[Online] Guest room update:', code, data ? data.status : null);
+        if (this.onRoomUpdate) this.onRoomUpdate(data);
+      },
+      (err) => {
+        console.error('[Online] Guest room listener error:', err);
+      }
+    );
 
     return code;
   }
@@ -178,6 +276,10 @@ class OnlineManager {
   }
 
   async leaveRoom() {
+    if (this.unsubConnected) {
+      this.unsubConnected();
+      this.unsubConnected = null;
+    }
     if (this.unsubRoom) {
       this.unsubRoom();
       this.unsubRoom = null;
@@ -195,6 +297,7 @@ class OnlineManager {
 
     if (!code) return;
 
+    console.log('[Online] Leaving room:', code, 'role:', role);
     try {
       if (role === 'host') {
         await remove(ref(db, `rooms/${code}`));
@@ -208,7 +311,7 @@ class OnlineManager {
         });
       }
     } catch (e) {
-      // Ignore cleanup errors on disconnect
+      console.warn('[Online] Cleanup warning on leaveRoom:', e);
     }
   }
 }

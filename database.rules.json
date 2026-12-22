@@ -1,5 +1,63 @@
 {
   "rules": {
+    "users": {
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.uid === $uid",
+        "name": {
+          ".validate": "newData.isString() && newData.val().length >= 3 && newData.val().length <= 12"
+        },
+        "playerId": {
+          ".validate": "newData.isString() && newData.val().matches(/^BX-[A-Z0-9]{5}$/) && (!data.exists() || data.val() === newData.val())"
+        },
+        "character": {
+          ".validate": "newData.isString() && (newData.val() === 'boy' || newData.val() === 'girl')"
+        },
+        "wins": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "losses": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "online": {
+          ".validate": "newData.isBoolean()"
+        }
+      }
+    },
+    "playerIds": {
+      "$playerId": {
+        ".read": "auth != null",
+        ".write": "auth != null && !data.exists() && newData.val() === auth.uid",
+        ".validate": "newData.isString() && newData.val() === auth.uid"
+      }
+    },
+    "friendRequests": {
+      "$toUid": {
+        ".read": "auth != null && auth.uid === $toUid",
+        "$fromUid": {
+          ".read": "auth != null && (auth.uid === $toUid || auth.uid === $fromUid)",
+          ".write": "auth != null && ((!data.exists() && auth.uid === $fromUid && $fromUid !== $toUid && newData.child('fromUid').val() === auth.uid) || (data.exists() && auth.uid === $toUid && !newData.exists()))"
+        }
+      }
+    },
+    "friendships": {
+      "$uidA": {
+        ".read": "auth != null && auth.uid === $uidA",
+        "$uidB": {
+          ".read": "auth != null && (auth.uid === $uidA || auth.uid === $uidB)",
+          ".write": "auth != null && (auth.uid === $uidA || auth.uid === $uidB) && ((newData.exists() && root.child('friendRequests').child(auth.uid).child($uidA === auth.uid ? $uidB : $uidA).exists()) || !newData.exists())"
+        }
+      }
+    },
+    "matchInvites": {
+      "$toUid": {
+        ".read": "auth != null && auth.uid === $toUid",
+        "$fromUid": {
+          ".read": "auth != null && (auth.uid === $toUid || auth.uid === $fromUid)",
+          ".write": "auth != null && ((!data.exists() && auth.uid === $fromUid && $fromUid !== $toUid && newData.child('fromUid').val() === auth.uid) || (data.exists() && (auth.uid === $toUid || auth.uid === $fromUid) && !newData.exists()))"
+        }
+      }
+    },
     "rooms": {
       "$roomId": {
         ".read": "auth != null && (data.child('hostUid').val() === auth.uid || data.child('guestUid').val() === auth.uid || (data.child('hostUid').exists() && !data.child('guestUid').exists()))",
@@ -12,6 +70,14 @@
           ".write": "auth != null && ((!data.parent().exists() && newData.parent().child('hostUid').val() === auth.uid) || data.parent().child('hostUid').val() === auth.uid)",
           ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12"
         },
+        "hostChar": {
+          ".write": "auth != null && ((!data.parent().exists() && newData.parent().child('hostUid').val() === auth.uid) || data.parent().child('hostUid').val() === auth.uid)",
+          ".validate": "newData.isString() && (newData.val() === 'boy' || newData.val() === 'girl')"
+        },
+        "hostReady": {
+          ".write": "auth != null && ((!data.parent().exists() && newData.parent().child('hostUid').val() === auth.uid) || data.parent().child('hostUid').val() === auth.uid)",
+          ".validate": "newData.isBoolean()"
+        },
         "guestUid": {
           ".read": "auth != null",
           ".write": "auth != null && ((data.parent().child('hostUid').exists() && data.parent().child('hostUid').val() !== auth.uid && !data.exists() && newData.val() === auth.uid) || (data.val() === auth.uid && !newData.exists()) || (data.parent().child('hostUid').val() === auth.uid && !newData.exists()))",
@@ -21,6 +87,14 @@
           ".write": "auth != null && (data.parent().child('guestUid').val() === auth.uid || (data.parent().child('hostUid').val() === auth.uid && !newData.exists()))",
           ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12"
         },
+        "guestChar": {
+          ".write": "auth != null && (data.parent().child('guestUid').val() === auth.uid || (data.parent().child('hostUid').val() === auth.uid && !newData.exists()))",
+          ".validate": "newData.isString() && (newData.val() === 'boy' || newData.val() === 'girl')"
+        },
+        "guestReady": {
+          ".write": "auth != null && (data.parent().child('guestUid').val() === auth.uid || (data.parent().child('hostUid').val() === auth.uid && !newData.exists()))",
+          ".validate": "newData.isBoolean()"
+        },
         "hostConnected": {
           ".write": "auth != null && data.parent().child('hostUid').val() === auth.uid",
           ".validate": "newData.isBoolean()"
@@ -29,17 +103,9 @@
           ".write": "auth != null && (data.parent().child('guestUid').val() === auth.uid || (data.parent().child('hostUid').val() === auth.uid && !newData.exists()))",
           ".validate": "newData.isBoolean()"
         },
-        "hostRematch": {
-          ".write": "auth != null && data.parent().child('hostUid').val() === auth.uid",
-          ".validate": "newData.isBoolean()"
-        },
         "matchId": {
           ".write": "auth != null && data.parent().child('hostUid').val() === auth.uid",
           ".validate": "newData.isNumber()"
-        },
-        "guestRematch": {
-          ".write": "auth != null && (data.parent().child('guestUid').val() === auth.uid || (data.parent().child('hostUid').val() === auth.uid && !newData.exists()))",
-          ".validate": "newData.isBoolean()"
         },
         "rematchReady": {
           "host": {

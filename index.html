@@ -8,7 +8,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#1b1240" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="icon" href="data:," />
+  <link rel="apple-touch-icon" href="/assets/icon-192.png" />
+  <link rel="icon" href="/assets/icon-192.png" />
   <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Baloo+2:wght@600;800&display=swap" rel="stylesheet" />
   <title>Ring Rumble Boxing</title>
   <link rel="stylesheet" href="style.css" />
@@ -153,9 +154,25 @@
     </div>
   </div>
 
+  <!-- PWA Install Popup -->
+  <div id="install-banner" class="pwa-banner hidden" role="dialog" aria-label="Install game">
+    <span id="install-message">Install game</span>
+    <div class="pwa-banner-actions">
+      <button id="btn-install-app" class="mini-btn go">Install</button>
+      <button id="btn-install-dismiss" class="mini-btn">Not now</button>
+    </div>
+  </div>
+
+  <!-- PWA Update Available Banner (menus only) -->
+  <div id="update-banner" class="pwa-banner pwa-update hidden" role="status">
+    <span>Update available</span>
+    <button id="btn-update-reload" class="mini-btn go">Reload</button>
+  </div>
+
   <script src="js/soundManager.js"></script>
   <script src="js/controlsManager.js"></script>
   <script type="module" src="firebase.js"></script>
   <script defer src="js/game.js"></script>
+  <script defer src="js/pwa.js"></script>
 </body>
 </html>

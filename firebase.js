@@ -1,5 +1,12 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js';
-import { getAuth, signInAnonymously, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js';
+import {
+  getAuth,
+  signInAnonymously,
+  onAuthStateChanged,
+  GoogleAuthProvider,
+  linkWithPopup,
+  signInWithCredential
+} from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js';
 import {
   getDatabase,
   ref,
@@ -28,9 +35,9 @@ const db = getDatabase(app);
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-function generateRoomCode() {
+function generateCode(len) {
   let code = '';
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < len; i++) {
     code += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
   }
   return code;
@@ -40,10 +47,14 @@ function normalizeRoomCode(rawCode) {
   return (rawCode || '').trim().toUpperCase();
 }
 
-function sanitizePlayerName(rawName) {
+function normalizePlayerId(rawId) {
+  return (rawId || '').trim().toUpperCase();
+}
+
+function sanitizeUsername(rawName) {
   const trimmed = (rawName || '').trim();
-  if (trimmed.length < 1 || trimmed.length > 12) {
-    throw new Error('Please enter a name (1 to 12 characters).');
+  if (trimmed.length < 3 || trimmed.length > 12) {
+    throw new Error('Username must be 3 to 12 characters.');
   }
   return trimmed;
 }
@@ -57,6 +68,8 @@ function formatFirebaseError(err, fallback) {
 class OnlineManager {
   constructor() {
     this.uid = null;
+    this.isGoogleLinked = false;
+    this.profile = null;
     this.roomCode = null;
     this.role = null; // 'host' | 'guest'
     this.matchId = 1;
@@ -65,13 +78,23 @@ class OnlineManager {
 
     this.roomListeners = new Set();
     this.matchListeners = new Set();
+    this.socialListeners = new Set();
+    this.friendProfileUnsubs = new Map();
+
     this.unsubConnected = null;
+    this.unsubUserPresence = null;
     this.pingTimer = null;
 
     this.writeTimestamps = [];
     this.onMetaUpdate = null;
     this.onConnectionChange = null;
+    this.onProfileChange = null;
+    this.onSocialChange = null;
+
     this.metaCache = {};
+    this.friendsMap = {}; // uid -> { uid, name, playerId, character, online }
+    this.friendRequests = {}; // fromUid -> req
+    this.matchInvites = {}; // fromUid -> invite
 
     this.onAuthReady = this._initAuth();
   }
@@ -81,7 +104,9 @@ class OnlineManager {
       onAuthStateChanged(auth, (user) => {
         if (user) {
           this.uid = user.uid;
-          console.log('[Online] Anonymous auth ready, uid:', user.uid);
+          this.isGoogleLinked = Boolean(
+            user.providerData && user.providerData.some((p) => p.providerId === 'google.com')
+          );
           resolve(user.uid);
         }
       });
@@ -96,6 +121,296 @@ class OnlineManager {
     if (this.uid) return this.uid;
     return this.onAuthReady;
   }
+
+  // ===== PROFILE & GOOGLE ACCOUNT =====
+
+  async loadProfile() {
+    const uid = await this.ensureAuth();
+    try {
+      const snap = await get(ref(db, `users/${uid}`));
+      if (snap.exists()) {
+        this.profile = snap.val();
+        this._startUserPresenceAndSocial(uid);
+        if (this.onProfileChange) this.onProfileChange(this.profile);
+        return this.profile;
+      }
+      return null;
+    } catch (err) {
+      console.warn('[Profile] Failed to load profile:', err);
+      return null;
+    }
+  }
+
+  async createProfile(rawName, selectedChar = 'boy') {
+    const name = sanitizeUsername(rawName);
+    const uid = await this.ensureAuth();
+    const character = selectedChar === 'girl' ? 'girl' : 'boy';
+
+    // Reserve a unique BX-XXXXX Player ID with a transaction
+    let playerId = null;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const candidate = `BX-${generateCode(5)}`;
+      const idRef = ref(db, `playerIds/${candidate}`);
+      const tx = await runTransaction(idRef, (current) => {
+        if (current === null || current === uid) return uid;
+        return;
+      });
+      if (tx.committed && tx.snapshot.val() === uid) {
+        playerId = candidate;
+        break;
+      }
+    }
+
+    if (!playerId) {
+      throw new Error('Could not reserve a unique Player ID. Please try again.');
+    }
+
+    const profileData = {
+      name,
+      playerId,
+      character,
+      wins: 0,
+      losses: 0,
+      online: true
+    };
+
+    await set(ref(db, `users/${uid}`), profileData);
+    this.profile = profileData;
+    this._startUserPresenceAndSocial(uid);
+    if (this.onProfileChange) this.onProfileChange(this.profile);
+    return profileData;
+  }
+
+  async renameProfile(rawName) {
+    const name = sanitizeUsername(rawName);
+    const uid = await this.ensureAuth();
+    await set(ref(db, `users/${uid}/name`), name);
+    if (this.profile) this.profile.name = name;
+    if (this.onProfileChange) this.onProfileChange(this.profile);
+    return name;
+  }
+
+  async saveSelectedCharacter(char) {
+    const valid = char === 'girl' ? 'girl' : 'boy';
+    if (this.profile) {
+      this.profile.character = valid;
+      if (this.onProfileChange) this.onProfileChange(this.profile);
+    }
+    if (this.uid && this.profile) {
+      try {
+        await set(ref(db, `users/${this.uid}/character`), valid);
+      } catch (e) {
+        // Ignore transient write error
+      }
+    }
+  }
+
+  async recordMatchResult(won) {
+    if (!this.uid || !this.profile) return;
+    const field = won ? 'wins' : 'losses';
+    try {
+      const tx = await runTransaction(ref(db, `users/${this.uid}/${field}`), (cur) => (cur || 0) + 1);
+      if (tx.committed && this.profile) {
+        this.profile[field] = tx.snapshot.val();
+        if (this.onProfileChange) this.onProfileChange(this.profile);
+      }
+    } catch (e) {
+      // Ignore stats error
+    }
+  }
+
+  async signInWithGoogle() {
+    await this.ensureAuth();
+    const provider = new GoogleAuthProvider();
+    try {
+      const res = await linkWithPopup(auth.currentUser, provider);
+      this.uid = res.user.uid;
+      this.isGoogleLinked = true;
+      if (this.onProfileChange) this.onProfileChange(this.profile);
+      return { linked: true, restored: false, profile: this.profile };
+    } catch (err) {
+      if (err.code === 'auth/credential-already-in-use') {
+        const cred = GoogleAuthProvider.credentialFromError(err);
+        if (!cred) throw new Error('Unable to sign in with that Google account.');
+        this._stopUserPresenceAndSocial();
+        const userCred = await signInWithCredential(auth, cred);
+        this.uid = userCred.user.uid;
+        this.isGoogleLinked = true;
+        const restoredProfile = await this.loadProfile();
+        return { linked: true, restored: Boolean(restoredProfile), profile: restoredProfile };
+      }
+      throw new Error(formatFirebaseError(err, 'Google sign-in failed.'));
+    }
+  }
+
+  // ===== USER PRESENCE & SOCIAL LISTENERS =====
+
+  _stopUserPresenceAndSocial() {
+    if (this.unsubUserPresence) {
+      try { this.unsubUserPresence(); } catch (e) {}
+      this.unsubUserPresence = null;
+    }
+    for (const unsub of this.socialListeners) {
+      try { unsub(); } catch (e) {}
+    }
+    this.socialListeners.clear();
+    for (const unsub of this.friendProfileUnsubs.values()) {
+      try { unsub(); } catch (e) {}
+    }
+    this.friendProfileUnsubs.clear();
+    this.friendsMap = {};
+    this.friendRequests = {};
+    this.matchInvites = {};
+  }
+
+  _emitSocialChange() {
+    if (this.onSocialChange) {
+      this.onSocialChange({
+        friends: Object.values(this.friendsMap),
+        requests: Object.values(this.friendRequests),
+        invites: Object.values(this.matchInvites)
+      });
+    }
+  }
+
+  _startUserPresenceAndSocial(uid) {
+    this._stopUserPresenceAndSocial();
+
+    // Presence on users/{uid}/online
+    const onlineRef = ref(db, `users/${uid}/online`);
+    this.unsubUserPresence = onValue(ref(db, '.info/connected'), (snap) => {
+      if (snap.val() === true) {
+        onDisconnect(onlineRef).set(false).catch(() => {});
+        set(onlineRef, true).catch(() => {});
+      }
+    });
+
+    // Listen to incoming friend requests
+    this.socialListeners.add(
+      onValue(ref(db, `friendRequests/${uid}`), (snap) => {
+        this.friendRequests = snap.val() || {};
+        this._emitSocialChange();
+      })
+    );
+
+    // Listen to incoming match invites
+    this.socialListeners.add(
+      onValue(ref(db, `matchInvites/${uid}`), (snap) => {
+        this.matchInvites = snap.val() || {};
+        this._emitSocialChange();
+      })
+    );
+
+    // Listen to friendships list and attach per-friend profile listeners
+    this.socialListeners.add(
+      onValue(ref(db, `friendships/${uid}`), (snap) => {
+        const val = snap.val() || {};
+        const friendUids = Object.keys(val).filter((k) => val[k]);
+
+        // Unsubscribe removed friends
+        for (const [fUid, unsub] of this.friendProfileUnsubs.entries()) {
+          if (!friendUids.includes(fUid)) {
+            unsub();
+            this.friendProfileUnsubs.delete(fUid);
+            delete this.friendsMap[fUid];
+          }
+        }
+
+        // Subscribe to new friends
+        for (const fUid of friendUids) {
+          if (!this.friendProfileUnsubs.has(fUid)) {
+            const unsub = onValue(ref(db, `users/${fUid}`), (uSnap) => {
+              const u = uSnap.val();
+              if (u) {
+                this.friendsMap[fUid] = {
+                  uid: fUid,
+                  name: u.name || 'Player',
+                  playerId: u.playerId || '',
+                  character: u.character || 'boy',
+                  online: Boolean(u.online)
+                };
+              }
+              this._emitSocialChange();
+            });
+            this.friendProfileUnsubs.set(fUid, unsub);
+          }
+        }
+
+        this._emitSocialChange();
+      })
+    );
+  }
+
+  async sendFriendRequest(rawPlayerId) {
+    const uid = await this.ensureAuth();
+    if (!this.profile) throw new Error('Create your profile first.');
+    const targetId = normalizePlayerId(rawPlayerId);
+    if (!/^BX-[A-Z0-9]{5}$/.test(targetId)) {
+      throw new Error('Enter a valid Player ID (e.g. BX-7K2P9).');
+    }
+    if (targetId === this.profile.playerId) {
+      throw new Error('You cannot add yourself.');
+    }
+
+    const idSnap = await get(ref(db, `playerIds/${targetId}`));
+    if (!idSnap.exists()) {
+      throw new Error(`Player ID "${targetId}" not found.`);
+    }
+    const targetUid = idSnap.val();
+    if (targetUid === uid) {
+      throw new Error('You cannot add yourself.');
+    }
+    if (this.friendsMap[targetUid]) {
+      throw new Error('Already in your friends list.');
+    }
+
+    await set(ref(db, `friendRequests/${targetUid}/${uid}`), {
+      fromUid: uid,
+      fromName: this.profile.name,
+      fromPlayerId: this.profile.playerId,
+      createdAt: Date.now()
+    });
+  }
+
+  async acceptFriendRequest(fromUid) {
+    const uid = await this.ensureAuth();
+    await update(ref(db), {
+      [`friendships/${uid}/${fromUid}`]: true,
+      [`friendships/${fromUid}/${uid}`]: true,
+      [`friendRequests/${uid}/${fromUid}`]: null
+    });
+  }
+
+  async declineFriendRequest(fromUid) {
+    const uid = await this.ensureAuth();
+    await remove(ref(db, `friendRequests/${uid}/${fromUid}`));
+  }
+
+  async removeFriend(friendUid) {
+    const uid = await this.ensureAuth();
+    await update(ref(db), {
+      [`friendships/${uid}/${friendUid}`]: null,
+      [`friendships/${friendUid}/${uid}`]: null
+    });
+  }
+
+  async inviteFriend(friendUid, roomCode) {
+    const uid = await this.ensureAuth();
+    if (!this.profile) throw new Error('Profile required.');
+    await set(ref(db, `matchInvites/${friendUid}/${uid}`), {
+      fromUid: uid,
+      fromName: this.profile.name,
+      roomCode,
+      createdAt: Date.now()
+    });
+  }
+
+  async clearMatchInvite(fromUid) {
+    const uid = await this.ensureAuth();
+    await remove(ref(db, `matchInvites/${uid}/${fromUid}`));
+  }
+
+  // ===== ROOM & MATCH SYNC =====
 
   getListenerCount() {
     return this.roomListeners.size + this.matchListeners.size + (this.unsubConnected ? 1 : 0);
@@ -138,7 +453,7 @@ class OnlineManager {
     }
   }
 
-  _setupPresence(code, role) {
+  _setupRoomPresence(code, role) {
     if (this.unsubConnected) {
       this.unsubConnected();
       this.unsubConnected = null;
@@ -164,17 +479,27 @@ class OnlineManager {
       try {
         await get(ref(db, `rooms/${this.roomCode}/matchId`));
         this.pingMs = Math.round(performance.now() - t0);
-      } catch (e) {
-        // Ignore transient ping error
-      }
+      } catch (e) {}
     };
     measurePing();
     this.pingTimer = setInterval(measurePing, 3000);
   }
 
   _attachRoomChildListeners(code) {
-    // Listen ONLY to small metadata child paths, never the whole room
-    const fields = ['status', 'hostName', 'guestName', 'guestUid', 'hostConnected', 'guestConnected', 'matchId', 'rematchReady'];
+    const fields = [
+      'status',
+      'hostName',
+      'guestName',
+      'hostChar',
+      'guestChar',
+      'hostReady',
+      'guestReady',
+      'guestUid',
+      'hostConnected',
+      'guestConnected',
+      'matchId',
+      'rematchReady'
+    ];
     for (const field of fields) {
       const unsub = onValue(
         ref(db, `rooms/${code}/${field}`),
@@ -193,7 +518,6 @@ class OnlineManager {
     }
   }
 
-  // Match-scoped child listener: Host listens ONLY to guestInput; Guest listens ONLY to state
   attachMatchListener(onData) {
     this.detachMatchListeners();
     if (!this.roomCode || !this.role) return;
@@ -213,17 +537,19 @@ class OnlineManager {
     console.log(`[Online] Attached ${childPath} listener. Active listeners: ${this.getListenerCount()}`);
   }
 
-  async createRoom(rawName, onMetaUpdate, onConnectionChange) {
-    const hostName = sanitizePlayerName(rawName);
+  async createRoom(rawName, char, onMetaUpdate, onConnectionChange) {
+    const hostName = (rawName || 'Player').trim().slice(0, 12) || 'Player';
+    const hostChar = char === 'girl' ? 'girl' : 'boy';
     await this.leaveRoom();
     const uid = await this.ensureAuth();
-    const code = normalizeRoomCode(generateRoomCode());
+    const code = normalizeRoomCode(generateCode(6));
 
-    console.log('[Online] Creating room:', code, 'hostName:', hostName, 'uid:', uid);
     this.matchId = 1;
     this.metaCache = {
       hostUid: uid,
       hostName,
+      hostChar,
+      hostReady: false,
       hostConnected: true,
       matchId: 1,
       rematchReady: { host: false, guest: false },
@@ -237,17 +563,16 @@ class OnlineManager {
     this.onMetaUpdate = onMetaUpdate;
     this.onConnectionChange = onConnectionChange;
 
-    this._setupPresence(code, 'host');
+    this._setupRoomPresence(code, 'host');
     this._attachRoomChildListeners(code);
 
     return code;
   }
 
-  async joinRoom(rawName, rawCode, onMetaUpdate, onConnectionChange) {
-    const guestName = sanitizePlayerName(rawName);
+  async joinRoom(rawName, rawCode, char, onMetaUpdate, onConnectionChange) {
+    const guestName = (rawName || 'Player').trim().slice(0, 12) || 'Player';
+    const guestChar = char === 'girl' ? 'girl' : 'boy';
     const code = normalizeRoomCode(rawCode);
-    console.log('[Online] Join step 1: normalized code =', code, 'guestName =', guestName);
-
     if (!/^[A-Z0-9]{6}$/.test(code)) {
       throw new Error('Enter a valid 6-character room code.');
     }
@@ -291,6 +616,8 @@ class OnlineManager {
     }
 
     await set(ref(db, `rooms/${code}/guestName`), guestName);
+    await set(ref(db, `rooms/${code}/guestChar`), guestChar);
+    await set(ref(db, `rooms/${code}/guestReady`), false);
     await set(ref(db, `rooms/${code}/guestConnected`), true);
     await set(ref(db, `rooms/${code}/rematchReady/guest`), false);
 
@@ -300,7 +627,11 @@ class OnlineManager {
     this.metaCache = {
       status: existing.status,
       hostName: existing.hostName,
+      hostChar: existing.hostChar || 'boy',
+      hostReady: Boolean(existing.hostReady),
       guestName,
+      guestChar,
+      guestReady: false,
       guestUid: uid,
       hostConnected: existing.hostConnected,
       guestConnected: true,
@@ -310,10 +641,22 @@ class OnlineManager {
     this.onMetaUpdate = onMetaUpdate;
     this.onConnectionChange = onConnectionChange;
 
-    this._setupPresence(code, 'guest');
+    this._setupRoomPresence(code, 'guest');
     this._attachRoomChildListeners(code);
 
     return code;
+  }
+
+  async setRoomCharacter(char) {
+    if (!this.roomCode || !this.role) return;
+    const field = this.role === 'host' ? 'hostChar' : 'guestChar';
+    await set(ref(db, `rooms/${this.roomCode}/${field}`), char === 'girl' ? 'girl' : 'boy');
+  }
+
+  async setRoomReady(ready) {
+    if (!this.roomCode || !this.role) return;
+    const field = this.role === 'host' ? 'hostReady' : 'guestReady';
+    await set(ref(db, `rooms/${this.roomCode}/${field}`), Boolean(ready));
   }
 
   async setRoomStatus(status) {
@@ -326,23 +669,17 @@ class OnlineManager {
     await set(ref(db, `rooms/${this.roomCode}/rematchReady/${this.role}`), Boolean(ready));
   }
 
-  // Host atomically resets match state, inputs, rematch flags, and increments matchId
   async atomicRematchReset(nextMatchId, initialState) {
     if (!this.roomCode || this.role !== 'host') return;
     this.matchId = nextMatchId;
     this._recordWrite();
-    try {
-      await update(ref(db, `rooms/${this.roomCode}`), {
-        matchId: nextMatchId,
-        state: initialState,
-        guestInput: null,
-        'rematchReady/host': null,
-        'rematchReady/guest': null
-      });
-    } catch (err) {
-      console.error('[Online] atomicRematchReset failed:', err);
-      throw err;
-    }
+    await update(ref(db, `rooms/${this.roomCode}`), {
+      matchId: nextMatchId,
+      state: initialState,
+      guestInput: null,
+      'rematchReady/host': null,
+      'rematchReady/guest': null
+    });
   }
 
   pushState(stateObj) {
@@ -379,14 +716,14 @@ class OnlineManager {
         await update(ref(db, `rooms/${code}`), {
           guestUid: null,
           guestName: null,
+          guestChar: null,
+          guestReady: null,
           guestConnected: null,
           'rematchReady/guest': null,
           guestInput: null
         });
       }
-    } catch (e) {
-      // Ignore cleanup errors
-    }
+    } catch (e) {}
   }
 }
 

@@ -53,6 +53,9 @@
   const controlsModal = document.getElementById('controls-modal');
   const layoutEditor = document.getElementById('layout-editor');
   const rotateOverlay = document.getElementById('rotate-overlay');
+  const resultActions = document.getElementById('result-actions');
+  const btnRematch = document.getElementById('btn-rematch');
+  const btnResultMenu = document.getElementById('btn-result-menu');
 
   const btnFullscreen = document.getElementById('btn-fullscreen');
   const btnMode1p = document.getElementById('btn-mode-1p');
@@ -344,6 +347,9 @@
             window.soundManager.stopAllVoices();
             activeSceneRef.scene.restart();
           }
+        }).catch((err) => {
+          rematchInProgress = false;
+          console.error('[Online] Rematch reset error:', err);
         });
       }
     } else if (onlineRole === 'guest') {
@@ -1382,6 +1388,10 @@
       });
 
       this.winButtonsGroup.add([this.restartBtn, this.restartTxt, menuBtn, menuTxt]);
+      resultActions.classList.add('hidden');
+      btnRematch.disabled = false;
+      btnRematch.textContent = 'REMATCH';
+      btnRematch.classList.remove('hidden');
     }
 
     handleOpponentDisconnect(reasonText) {
@@ -1396,6 +1406,8 @@
       this.restartBtn.setVisible(false);
       this.restartTxt.setVisible(false);
       this.winButtonsGroup.setVisible(true);
+      btnRematch.classList.add('hidden');
+      resultActions.classList.remove('hidden');
     }
 
     onOnlineMeta(data) {
@@ -1531,6 +1543,12 @@
       if (this.mode === 'online' && this.pingText && window.onlineManager) {
         const ms = window.onlineManager.pingMs;
         this.pingText.setText(ms !== null ? `Ping: ${ms} ms` : 'Ping: --');
+        if (!this.lastRateLogMs || this.elapsedMs - this.lastRateLogMs >= 2000) {
+          this.lastRateLogMs = this.elapsedMs;
+          console.log(
+            `[Online] Match #${this.matchId} | Writes/sec: ${window.onlineManager.getWriteRatePerSec()} | Active listeners: ${window.onlineManager.getListenerCount()} | Active timers: ${this.ownedTimers.size}`
+          );
+        }
       }
 
       if (this.roundOver) {
@@ -1577,7 +1595,7 @@
       this.animateFighter(this.p2, delta);
 
       if (this.mode === 'online' && this.onlineRole === 'host') {
-        this.pushHostState(null, true);
+        this.pushHostState();
       }
     }
 
@@ -2241,7 +2259,7 @@
         const btnTid = setTimeout(() => {
           this.ownedTimers.delete(btnTid);
           if (this.sceneActiveToken !== token) return;
-          this.winButtonsGroup.setVisible(true);
+          resultActions.classList.remove('hidden');
         }, 2000);
         this.ownedTimers.add(btnTid);
       };
@@ -2343,6 +2361,31 @@
       if (scene) scene.scene.restart();
     }
   }
+
+  btnRematch.addEventListener('click', () => {
+    const scene = activeSceneRef;
+    if (!scene) return;
+    if (scene.mode === 'online') {
+      if (scene.rematchAcceptedLocal) return;
+      scene.rematchAcceptedLocal = true;
+      btnRematch.disabled = true;
+      btnRematch.textContent = 'WAITING...';
+      window.onlineManager.setRematchReady(true);
+      return;
+    }
+    resultActions.classList.add('hidden');
+    window.soundManager.stopAllVoices();
+    scene.scene.restart();
+  });
+
+  btnResultMenu.addEventListener('click', () => {
+    resultActions.classList.add('hidden');
+    window.soundManager.stopAllVoices();
+    if (activeSceneRef && activeSceneRef.mode === 'online') {
+      leaveOnlineLobby();
+    }
+    startOverlay.classList.remove('hidden');
+  });
 
   btnStart.addEventListener('click', startOrRestartGame);
 })();

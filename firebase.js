@@ -331,13 +331,18 @@ class OnlineManager {
     if (!this.roomCode || this.role !== 'host') return;
     this.matchId = nextMatchId;
     this._recordWrite();
-    await update(ref(db, `rooms/${this.roomCode}`), {
-      matchId: nextMatchId,
-      state: initialState,
-      guestInput: null,
-      'rematchReady/host': false,
-      'rematchReady/guest': false
-    });
+    try {
+      await update(ref(db, `rooms/${this.roomCode}`), {
+        matchId: nextMatchId,
+        state: initialState,
+        guestInput: null,
+        'rematchReady/host': null,
+        'rematchReady/guest': null
+      });
+    } catch (err) {
+      console.error('[Online] atomicRematchReset failed:', err);
+      throw err;
+    }
   }
 
   pushState(stateObj) {

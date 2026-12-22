@@ -71,6 +71,17 @@ html, body {
   box-shadow: none;
 }
 
+.result-actions {
+  position: fixed;
+  left: 50%;
+  bottom: max(28px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 45;
+  display: flex;
+  gap: 14px;
+  justify-content: center;
+}
+
 .overlay {
   position: fixed;
   inset: 0;

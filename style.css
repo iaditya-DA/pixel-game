@@ -351,6 +351,20 @@ html, body {
   cursor: pointer;
 }
 
+.audio-mode-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.audio-mode-label {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--cream);
+}
+
 .overlay {
   position: fixed;
   inset: 0;

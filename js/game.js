@@ -139,6 +139,29 @@
   const soundRows = document.getElementById('sound-rows');
   const soundStatus = document.getElementById('sound-status');
   const chkMuteOpponent = document.getElementById('chk-mute-opponent');
+  const btnAudioMeme = document.getElementById('btn-audio-meme');
+  const btnAudioCustom = document.getElementById('btn-audio-custom');
+  const btnAudioMix = document.getElementById('btn-audio-mix');
+
+  function syncAudioModeUI() {
+    if (!window.soundManager) return;
+    const mode = window.soundManager.audioMode;
+    btnAudioMeme.classList.toggle('go', mode === 'meme');
+    btnAudioCustom.classList.toggle('go', mode === 'custom');
+    btnAudioMix.classList.toggle('go', mode === 'mix');
+  }
+
+  [btnAudioMeme, btnAudioCustom, btnAudioMix].forEach((btn) => {
+    if (!btn) return;
+    btn.addEventListener('click', () => {
+      const m = btn.dataset.audioMode;
+      window.soundManager.setAudioMode(m);
+      syncAudioModeUI();
+      const labels = { meme: 'Meme Audio', custom: 'Custom Audio', mix: 'Mix Both (Meme + Custom)' };
+      soundStatus.textContent = `Audio mode set to: ${labels[m]}`;
+    });
+  });
+  syncAudioModeUI();
 
   if (chkMuteOpponent && window.soundManager) {
     chkMuteOpponent.checked = window.soundManager.muteOpponentSounds;

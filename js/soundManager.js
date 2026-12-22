@@ -16,6 +16,7 @@ class SoundManager {
 
     this.storagePrefix = 'ringRumble_sound_';
     this.muteStorageKey = 'ringRumble_muteOpponentSounds';
+    this.audioModeStorageKey = 'ringRumble_audioMode';
     this.customSounds = {}; // key -> dataUrl (WAV)
     this.customBuffers = {}; // key -> decoded AudioBuffer
     this.opponentBuffers = {}; // key -> decoded AudioBuffer
@@ -34,7 +35,25 @@ class SoundManager {
     this.recordTimer = null;
 
     this.muteOpponentSounds = this.loadMuteSetting();
+    this.audioMode = this.loadAudioMode(); // 'meme' | 'custom' | 'mix'
     this.loadFromStorage();
+  }
+
+  loadAudioMode() {
+    try {
+      const m = localStorage.getItem(this.audioModeStorageKey);
+      return (m === 'meme' || m === 'custom' || m === 'mix') ? m : 'mix';
+    } catch (e) {
+      return 'mix';
+    }
+  }
+
+  setAudioMode(mode) {
+    if (mode !== 'meme' && mode !== 'custom' && mode !== 'mix') return;
+    this.audioMode = mode;
+    try {
+      localStorage.setItem(this.audioModeStorageKey, mode);
+    } catch (e) {}
   }
 
   ensureContext() {
@@ -267,37 +286,57 @@ class SoundManager {
     return src;
   }
 
-  // Play overlapping SFX (punch, move), optionally using opponent's custom sound
+  // Play overlapping SFX (punch, move), respecting Meme / Custom / Mix mode
   playSfx(key, isOpponent = false) {
-    if (isOpponent) {
-      if (!this.muteOpponentSounds && this.opponentBuffers[key]) {
-        this._playBuffer(this.opponentBuffers[key], 0.9);
-        return;
-      }
+    const mode = this.audioMode;
+    const playMeme = () => {
       if (this.buffers[key]) {
-        this._playBuffer(this.buffers[key], key === 'move' ? 0.55 : 0.85);
+        this._playBuffer(this.buffers[key], key === 'move' ? 0.55 : 0.8);
+      } else {
+        this._playFallbackFile(key);
+      }
+    };
+
+    if (isOpponent) {
+      if (this.muteOpponentSounds || mode === 'meme') {
+        playMeme();
         return;
       }
-      this._playFallbackFile(key);
+      const hasOpp = Boolean(this.opponentBuffers[key]);
+      if (mode === 'custom') {
+        if (hasOpp) this._playBuffer(this.opponentBuffers[key], 0.9);
+        else playMeme();
+        return;
+      }
+      // 'mix' mode: play both opponent custom + meme
+      if (hasOpp) this._playBuffer(this.opponentBuffers[key], 0.72);
+      playMeme();
       return;
     }
 
-    if (this.customBuffers[key]) {
-      this._playBuffer(this.customBuffers[key], 0.9);
+    if (mode === 'meme') {
+      playMeme();
       return;
     }
-    if (this.customSounds[key]) {
-      this._playCustomAudio(key, null);
+
+    const hasLocalCustom = Boolean(this.customBuffers[key] || this.customSounds[key]);
+    const playLocalCustom = (vol = 0.9) => {
+      if (this.customBuffers[key]) this._playBuffer(this.customBuffers[key], vol);
+      else if (this.customSounds[key]) this._playCustomAudio(key, null);
+    };
+
+    if (mode === 'custom') {
+      if (hasLocalCustom) playLocalCustom(0.9);
+      else playMeme();
       return;
     }
-    if (this.buffers[key]) {
-      this._playBuffer(this.buffers[key], key === 'move' ? 0.55 : 0.85);
-      return;
-    }
-    this._playFallbackFile(key);
+
+    // 'mix' mode: play both custom + meme
+    if (hasLocalCustom) playLocalCustom(0.72);
+    playMeme();
   }
 
-  // Play single-channel voice clip respecting priority: win/lose > low > half > combo > kick > hit
+  // Play single-channel voice clip respecting priority and Meme / Custom / Mix mode
   playVoice(key, onEnded = null, isOpponent = false) {
     const prio = this.voicePriority[key] || 1;
     if (this.currentVoiceSource && prio <= this.currentVoicePriority) {
@@ -315,27 +354,51 @@ class SoundManager {
       if (onEnded) onEnded();
     };
 
+    const mode = this.audioMode;
+
     if (isOpponent) {
-      const buf = (!this.muteOpponentSounds && this.opponentBuffers[key]) ? this.opponentBuffers[key] : this.buffers[key];
-      if (buf) {
-        this.currentVoiceSource = this._playBuffer(buf, 0.95, finish);
+      const oppBuf = (!this.muteOpponentSounds && this.opponentBuffers[key]) ? this.opponentBuffers[key] : null;
+      if (mode === 'meme' || this.muteOpponentSounds || !oppBuf) {
+        if (this.buffers[key]) {
+          this.currentVoiceSource = this._playBuffer(this.buffers[key], 0.95, finish);
+          return true;
+        }
+      } else if (mode === 'custom') {
+        this.currentVoiceSource = this._playBuffer(oppBuf, 0.95, finish);
         return true;
+      } else {
+        // 'mix': layer opponent custom + meme
+        this._playBuffer(oppBuf, 0.7);
+        if (this.buffers[key]) {
+          this.currentVoiceSource = this._playBuffer(this.buffers[key], 0.75, finish);
+          return true;
+        }
       }
     } else {
-      if (this.customBuffers[key]) {
-        this.currentVoiceSource = this._playBuffer(this.customBuffers[key], 0.95, finish);
-        return true;
-      }
-      if (this.customSounds[key]) {
+      const hasLocalCustom = Boolean(this.customBuffers[key] || this.customSounds[key]);
+      if (mode === 'meme' || !hasLocalCustom) {
+        if (this.buffers[key]) {
+          this.currentVoiceSource = this._playBuffer(this.buffers[key], 0.95, finish);
+          return true;
+        }
+      } else if (mode === 'custom') {
+        if (this.customBuffers[key]) {
+          this.currentVoiceSource = this._playBuffer(this.customBuffers[key], 0.95, finish);
+          return true;
+        }
         const audio = this._playCustomAudio(key, finish);
         if (audio) {
           this.currentVoiceSource = audio;
           return true;
         }
-      }
-      if (this.buffers[key]) {
-        this.currentVoiceSource = this._playBuffer(this.buffers[key], 0.95, finish);
-        return true;
+      } else {
+        // 'mix': layer local custom + meme
+        if (this.customBuffers[key]) this._playBuffer(this.customBuffers[key], 0.7);
+        else if (this.customSounds[key]) this._playCustomAudio(key, null);
+        if (this.buffers[key]) {
+          this.currentVoiceSource = this._playBuffer(this.buffers[key], 0.75, finish);
+          return true;
+        }
       }
     }
 

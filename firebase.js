@@ -355,6 +355,7 @@ class OnlineManager {
   async sendFriendRequest(rawPlayerId) {
     const uid = await this.ensureAuth();
     if (!this.profile) throw new Error('Create your profile first.');
+    if (this.profile.banned) throw new Error('Your account is banned from online features.');
     const targetId = normalizePlayerId(rawPlayerId);
     if (!/^BX-[A-Z0-9]{5}$/.test(targetId)) {
       throw new Error('Enter a valid Player ID (e.g. BX-7K2P9).');
@@ -408,6 +409,7 @@ class OnlineManager {
   async inviteFriend(friendUid, roomCode) {
     const uid = await this.ensureAuth();
     if (!this.profile) throw new Error('Profile required.');
+    if (this.profile.banned) throw new Error('Your account is banned from online features.');
     await set(ref(db, `matchInvites/${friendUid}/${uid}`), {
       fromUid: uid,
       fromName: this.profile.name,
@@ -476,6 +478,57 @@ class OnlineManager {
     if (this.role === 'host') return this.metaCache.guestUid || null;
     if (this.role === 'guest') return this.metaCache.hostUid || null;
     return null;
+  }
+
+  // ===== ADMIN PANEL METHODS =====
+
+  async checkIsAdmin() {
+    const uid = await this.ensureAuth();
+    try {
+      const snap = await get(ref(db, `admins/${uid}`));
+      return snap.exists() && snap.val() === true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async adminListPlayers() {
+    const snap = await get(ref(db, 'users'));
+    if (!snap.exists()) return [];
+    const val = snap.val();
+    return Object.keys(val).map((uid) => ({ uid, ...val[uid] }));
+  }
+
+  async adminRenamePlayer(targetUid, rawName) {
+    const name = sanitizeUsername(rawName);
+    await set(ref(db, `users/${targetUid}/name`), name);
+    return name;
+  }
+
+  async adminResetStats(targetUid) {
+    await update(ref(db, `users/${targetUid}`), { wins: 0, losses: 0 });
+  }
+
+  async adminSetBanned(targetUid, banned) {
+    await set(ref(db, `users/${targetUid}/banned`), Boolean(banned));
+  }
+
+  async adminDeletePlayerSounds(targetUid) {
+    const slots = ['punch', 'kick', 'hit', 'win'];
+    await Promise.all(
+      slots.map((slot) => deleteDoc(doc(firestore, 'users', targetUid, 'sounds', slot)))
+    );
+  }
+
+  async adminListRooms() {
+    const snap = await get(ref(db, 'rooms'));
+    if (!snap.exists()) return [];
+    const val = snap.val();
+    return Object.keys(val).map((code) => ({ code, ...val[code] }));
+  }
+
+  async adminCloseRoom(roomCode) {
+    await remove(ref(db, `rooms/${roomCode}`));
   }
 
   // ===== ROOM & MATCH SYNC =====
@@ -607,6 +660,9 @@ class OnlineManager {
   }
 
   async createRoom(rawName, char, onMetaUpdate, onConnectionChange) {
+    if (this.profile && this.profile.banned) {
+      throw new Error('Your account is banned from online features.');
+    }
     const hostName = (rawName || 'Player').trim().slice(0, 12) || 'Player';
     const hostChar = char === 'girl' ? 'girl' : 'boy';
     await this.leaveRoom();
@@ -639,6 +695,9 @@ class OnlineManager {
   }
 
   async joinRoom(rawName, rawCode, char, onMetaUpdate, onConnectionChange) {
+    if (this.profile && this.profile.banned) {
+      throw new Error('Your account is banned from online features.');
+    }
     const guestName = (rawName || 'Player').trim().slice(0, 12) || 'Player';
     const guestChar = char === 'girl' ? 'girl' : 'boy';
     const code = normalizeRoomCode(rawCode);

@@ -259,6 +259,52 @@
     <button id="btn-result-menu" class="comic-btn">MENU</button>
   </div>
 
+  <!-- Admin Panel Modal -->
+  <div id="admin-modal" class="overlay hidden">
+    <div class="menu-card admin-card">
+      <div class="modal-header">
+        <h2>Admin Panel</h2>
+        <button id="btn-close-admin" class="close-btn" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="controls-tabs">
+        <button id="tab-admin-players" class="mode-btn active">Players</button>
+        <button id="tab-admin-rooms" class="mode-btn">Rooms</button>
+        <button id="btn-admin-refresh" class="mini-btn">Refresh</button>
+      </div>
+
+      <div id="panel-admin-players">
+        <div class="form-row">
+          <input id="input-admin-search" class="name-input" type="text" maxlength="20" placeholder="Search by name or Player ID" autocomplete="off" />
+        </div>
+        <div id="admin-players-list" class="admin-list"></div>
+      </div>
+
+      <div id="panel-admin-rooms" class="hidden">
+        <div id="admin-rooms-list" class="admin-list"></div>
+      </div>
+
+      <div id="admin-status" class="sound-status"></div>
+    </div>
+  </div>
+
+  <!-- Confirmation / Rename Modal -->
+  <div id="confirm-modal" class="overlay confirm-overlay hidden">
+    <div class="menu-card small-card">
+      <div class="modal-header">
+        <h2 id="confirm-title">Confirm Action</h2>
+      </div>
+      <p id="confirm-message" class="sound-hint"></p>
+      <div id="confirm-input-wrap" class="form-row hidden">
+        <input id="confirm-input" class="name-input" type="text" maxlength="12" placeholder="New username (3-12 chars)" autocomplete="off" />
+      </div>
+      <div class="menu-actions">
+        <button id="btn-confirm-yes" class="comic-btn go">Confirm</button>
+        <button id="btn-confirm-no" class="comic-btn">Cancel</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Sound Customizer Modal -->
   <div id="sound-modal" class="overlay hidden">
     <div class="menu-card sound-card">

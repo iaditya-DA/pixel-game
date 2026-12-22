@@ -129,6 +129,27 @@
   const inviteMessage = document.getElementById('invite-message');
   const btnInviteAccept = document.getElementById('btn-invite-accept');
   const btnInviteDecline = document.getElementById('btn-invite-decline');
+
+  // Admin Panel & Confirmation Modal DOM
+  const adminModal = document.getElementById('admin-modal');
+  const btnCloseAdmin = document.getElementById('btn-close-admin');
+  const tabAdminPlayers = document.getElementById('tab-admin-players');
+  const tabAdminRooms = document.getElementById('tab-admin-rooms');
+  const btnAdminRefresh = document.getElementById('btn-admin-refresh');
+  const panelAdminPlayers = document.getElementById('panel-admin-players');
+  const panelAdminRooms = document.getElementById('panel-admin-rooms');
+  const inputAdminSearch = document.getElementById('input-admin-search');
+  const adminPlayersList = document.getElementById('admin-players-list');
+  const adminRoomsList = document.getElementById('admin-rooms-list');
+  const adminStatus = document.getElementById('admin-status');
+
+  const confirmModal = document.getElementById('confirm-modal');
+  const confirmTitle = document.getElementById('confirm-title');
+  const confirmMessage = document.getElementById('confirm-message');
+  const confirmInputWrap = document.getElementById('confirm-input-wrap');
+  const confirmInput = document.getElementById('confirm-input');
+  const btnConfirmYes = document.getElementById('btn-confirm-yes');
+  const btnConfirmNo = document.getElementById('btn-confirm-no');
   const onlineStatus = document.getElementById('online-status');
   const p1ControlsSummary = document.getElementById('p1-controls-summary');
   const p2ControlsCol = document.getElementById('p2-controls-col');
@@ -2844,6 +2865,21 @@
 
   btnAddFriend.addEventListener('click', async () => {
     if (!window.onlineManager) return;
+    const raw = (inputFriendId.value || '').trim().toUpperCase();
+    if (raw === 'ADMIN-1') {
+      friendsStatus.textContent = 'Checking...';
+      const isAdmin = await window.onlineManager.checkIsAdmin();
+      if (isAdmin) {
+        inputFriendId.value = '';
+        friendsStatus.textContent = '';
+        friendsModal.classList.add('hidden');
+        openAdminPanel();
+        return;
+      }
+      friendsStatus.textContent = 'Player ID "ADMIN-1" not found.';
+      return;
+    }
+
     friendsStatus.textContent = 'Sending request...';
     try {
       await window.onlineManager.sendFriendRequest(inputFriendId.value);
@@ -2853,6 +2889,267 @@
       friendsStatus.textContent = err.message || 'Failed to send friend request.';
     }
   });
+
+  // ===== ADMIN PANEL LOGIC =====
+  let cachedAdminPlayers = [];
+  let pendingConfirmAction = null;
+
+  function openConfirmDialog({ title, message, showInput = false, defaultValue = '', onConfirm }) {
+    confirmTitle.textContent = title;
+    confirmMessage.textContent = message;
+    confirmInputWrap.classList.toggle('hidden', !showInput);
+    confirmInput.value = defaultValue;
+    pendingConfirmAction = onConfirm;
+    confirmModal.classList.remove('hidden');
+  }
+
+  btnConfirmNo.addEventListener('click', () => {
+    pendingConfirmAction = null;
+    confirmModal.classList.add('hidden');
+  });
+
+  btnConfirmYes.addEventListener('click', async () => {
+    const fn = pendingConfirmAction;
+    pendingConfirmAction = null;
+    confirmModal.classList.add('hidden');
+    if (fn) await fn(confirmInput.value);
+  });
+
+  function renderAdminPlayers() {
+    const q = (inputAdminSearch.value || '').trim().toLowerCase();
+    adminPlayersList.innerHTML = '';
+    const filtered = cachedAdminPlayers.filter((p) => {
+      if (!q) return true;
+      return (p.name || '').toLowerCase().includes(q) || (p.playerId || '').toLowerCase().includes(q);
+    });
+
+    if (filtered.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-hint';
+      empty.textContent = 'No matching players found.';
+      adminPlayersList.appendChild(empty);
+      return;
+    }
+
+    filtered.forEach((p) => {
+      const row = document.createElement('div');
+      row.className = 'admin-row';
+
+      const info = document.createElement('div');
+      info.className = 'admin-row-info';
+
+      const nameEl = document.createElement('strong');
+      nameEl.textContent = p.name || 'Player';
+      const idEl = document.createElement('span');
+      idEl.className = 'id-pill';
+      idEl.textContent = p.playerId || p.uid.slice(0, 6);
+      const statsEl = document.createElement('span');
+      statsEl.className = 'record-pill';
+      statsEl.textContent = `${p.wins || 0}W - ${p.losses || 0}L`;
+
+      info.appendChild(nameEl);
+      info.appendChild(idEl);
+      info.appendChild(statsEl);
+
+      if (p.banned) {
+        const banPill = document.createElement('span');
+        banPill.className = 'banned-pill';
+        banPill.textContent = 'BANNED';
+        info.appendChild(banPill);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'admin-row-actions';
+
+      const renameBtn = document.createElement('button');
+      renameBtn.className = 'mini-btn';
+      renameBtn.textContent = 'Rename';
+      renameBtn.addEventListener('click', () => {
+        openConfirmDialog({
+          title: 'Rename Player',
+          message: `Enter a new username (3-12 characters) for ${p.name || 'Player'}:`,
+          showInput: true,
+          defaultValue: p.name || '',
+          onConfirm: async (newName) => {
+            try {
+              await window.onlineManager.adminRenamePlayer(p.uid, newName);
+              adminStatus.textContent = `Renamed player to "${newName.trim()}".`;
+              await refreshAdminData();
+            } catch (err) {
+              adminStatus.textContent = err.message || 'Rename failed.';
+            }
+          }
+        });
+      });
+
+      const resetBtn = document.createElement('button');
+      resetBtn.className = 'mini-btn';
+      resetBtn.textContent = 'Reset Stats';
+      resetBtn.addEventListener('click', () => {
+        openConfirmDialog({
+          title: 'Reset Stats',
+          message: `Reset wins and losses to 0 for ${p.name || 'Player'} (${p.playerId || ''})?`,
+          onConfirm: async () => {
+            try {
+              await window.onlineManager.adminResetStats(p.uid);
+              adminStatus.textContent = `Reset stats for ${p.name || 'Player'}.`;
+              await refreshAdminData();
+            } catch (err) {
+              adminStatus.textContent = err.message || 'Reset stats failed.';
+            }
+          }
+        });
+      });
+
+      const banBtn = document.createElement('button');
+      banBtn.className = `mini-btn ${p.banned ? 'go' : ''}`;
+      banBtn.textContent = p.banned ? 'Unban' : 'Ban';
+      banBtn.addEventListener('click', () => {
+        const nextBan = !p.banned;
+        openConfirmDialog({
+          title: nextBan ? 'Ban Player' : 'Unban Player',
+          message: nextBan
+            ? `Ban ${p.name || 'Player'} (${p.playerId || ''}) from creating/joining rooms and sending requests/invites?`
+            : `Unban ${p.name || 'Player'} (${p.playerId || ''})?`,
+          onConfirm: async () => {
+            try {
+              await window.onlineManager.adminSetBanned(p.uid, nextBan);
+              adminStatus.textContent = `${nextBan ? 'Banned' : 'Unbanned'} ${p.name || 'Player'}.`;
+              await refreshAdminData();
+            } catch (err) {
+              adminStatus.textContent = err.message || 'Ban action failed.';
+            }
+          }
+        });
+      });
+
+      const delSoundsBtn = document.createElement('button');
+      delSoundsBtn.className = 'mini-btn';
+      delSoundsBtn.textContent = 'Delete Sounds';
+      delSoundsBtn.addEventListener('click', () => {
+        openConfirmDialog({
+          title: 'Delete Custom Sounds',
+          message: `Permanently delete all custom sounds for ${p.name || 'Player'}?`,
+          onConfirm: async () => {
+            try {
+              await window.onlineManager.adminDeletePlayerSounds(p.uid);
+              adminStatus.textContent = `Deleted custom sounds for ${p.name || 'Player'}.`;
+            } catch (err) {
+              adminStatus.textContent = err.message || 'Failed to delete sounds.';
+            }
+          }
+        });
+      });
+
+      actions.appendChild(renameBtn);
+      actions.appendChild(resetBtn);
+      actions.appendChild(banBtn);
+      actions.appendChild(delSoundsBtn);
+      row.appendChild(info);
+      row.appendChild(actions);
+      adminPlayersList.appendChild(row);
+    });
+  }
+
+  function renderAdminRooms(rooms) {
+    adminRoomsList.innerHTML = '';
+    if (!rooms || rooms.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-hint';
+      empty.textContent = 'No active rooms.';
+      adminRoomsList.appendChild(empty);
+      return;
+    }
+
+    rooms.forEach((r) => {
+      const row = document.createElement('div');
+      row.className = 'admin-row';
+
+      const info = document.createElement('div');
+      info.className = 'admin-row-info';
+
+      const codeEl = document.createElement('strong');
+      codeEl.textContent = r.code;
+      const playersEl = document.createElement('span');
+      playersEl.textContent = `${r.hostName || 'Host'} vs ${r.guestName || 'Waiting'}`;
+      const statusEl = document.createElement('span');
+      statusEl.className = 'id-pill';
+      statusEl.textContent = r.status || 'waiting';
+
+      info.appendChild(codeEl);
+      info.appendChild(playersEl);
+      info.appendChild(statusEl);
+
+      const closeBtn = document.createElement('button');
+      closeBtn.className = 'mini-btn';
+      closeBtn.textContent = 'Close Room';
+      closeBtn.addEventListener('click', () => {
+        openConfirmDialog({
+          title: 'Close Room',
+          message: `Close active room ${r.code} (${r.hostName || 'Host'} vs ${r.guestName || 'Waiting'})?`,
+          onConfirm: async () => {
+            try {
+              await window.onlineManager.adminCloseRoom(r.code);
+              adminStatus.textContent = `Closed room ${r.code}.`;
+              await refreshAdminData();
+            } catch (err) {
+              adminStatus.textContent = err.message || 'Failed to close room.';
+            }
+          }
+        });
+      });
+
+      row.appendChild(info);
+      row.appendChild(closeBtn);
+      adminRoomsList.appendChild(row);
+    });
+  }
+
+  async function refreshAdminData() {
+    if (!window.onlineManager) return;
+    adminStatus.textContent = 'Loading...';
+    try {
+      const [players, rooms] = await Promise.all([
+        window.onlineManager.adminListPlayers(),
+        window.onlineManager.adminListRooms()
+      ]);
+      cachedAdminPlayers = players.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+      renderAdminPlayers();
+      renderAdminRooms(rooms);
+      adminStatus.textContent = `Loaded ${players.length} players and ${rooms.length} rooms.`;
+    } catch (err) {
+      adminStatus.textContent = err.message || 'Failed to load admin data.';
+    }
+  }
+
+  function openAdminPanel() {
+    adminStatus.textContent = '';
+    inputAdminSearch.value = '';
+    tabAdminPlayers.click();
+    adminModal.classList.remove('hidden');
+    refreshAdminData();
+  }
+
+  btnCloseAdmin.addEventListener('click', () => {
+    adminModal.classList.add('hidden');
+  });
+
+  tabAdminPlayers.addEventListener('click', () => {
+    tabAdminPlayers.classList.add('active');
+    tabAdminRooms.classList.remove('active');
+    panelAdminPlayers.classList.remove('hidden');
+    panelAdminRooms.classList.add('hidden');
+  });
+
+  tabAdminRooms.addEventListener('click', () => {
+    tabAdminRooms.classList.add('active');
+    tabAdminPlayers.classList.remove('active');
+    panelAdminRooms.classList.remove('hidden');
+    panelAdminPlayers.classList.add('hidden');
+  });
+
+  btnAdminRefresh.addEventListener('click', refreshAdminData);
+  inputAdminSearch.addEventListener('input', renderAdminPlayers);
 
   btnInviteAccept.addEventListener('click', async () => {
     if (!currentInvites.length || !window.onlineManager) return;
